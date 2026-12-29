@@ -21,6 +21,7 @@ import { deduplicarCaixas } from './financeiroApi';
 import { extrairDataDespesa, unificarDespesasRepetidas } from './financeiroDeduplicacao';
 import { normalizarNomeUnidade } from './unidadesOficiais';
 import { calcularComissaoUnidade, obterChaveComissao } from '../services/comissoesService';
+import { normalizarTexto, obterNomeCanonicoUnidade } from './planilhaFaturamentoParser';
 
 export const criarConfigPadraoDashboard = (): DashboardFinanceiroConfig => ({
   parametros: {
@@ -31,6 +32,7 @@ export const criarConfigPadraoDashboard = (): DashboardFinanceiroConfig => ({
     patrimonioLiquido: 0,
     aliquotaImpostoPadraoPct: 0,
     depreciacaoAmortizacaoMensal: 0,
+    pacientesPorAno: {},
   },
   classificacaoPorDespesaId: {},
   classificacaoPorTipo: {},
@@ -54,6 +56,7 @@ export const criarConfigPadraoDashboard = (): DashboardFinanceiroConfig => ({
     tpv: { indicadorChave: 'tpv', metaValor: null, referenciaMercado: null },
   },
   projetosRoi: [],
+  formulasPersonalizadas: [],
 });
 
 const normTexto = (v?: string | null) =>
@@ -62,6 +65,29 @@ const normTexto = (v?: string | null) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+
+const escolherMelhorRotulo = (atual: string | undefined, candidato: string): string => {
+  if (!atual) return candidato;
+  const atualTodoMaiusculo = atual === atual.toUpperCase() && atual !== atual.toLowerCase();
+  const candTodoMaiusculo = candidato === candidato.toUpperCase() && candidato !== candidato.toLowerCase();
+  if (atualTodoMaiusculo && !candTodoMaiusculo) return candidato;
+  return atual;
+};
+
+const acumularDetalheMapa = (
+  mapa: Map<string, { label: string; valor: number }>,
+  categoriaRaw: string,
+  valor: number,
+) => {
+  const chave = normTexto(categoriaRaw) || 'outros';
+  const cur = mapa.get(chave);
+  if (!cur) {
+    mapa.set(chave, { label: categoriaRaw, valor });
+  } else {
+    cur.label = escolherMelhorRotulo(cur.label, categoriaRaw);
+    cur.valor += valor;
+  }
+};
 
 const MESES_PT_ABREV: Record<string, string> = {
   jan: '01',
@@ -348,6 +374,46 @@ const mesesNoIntervalo = (inicio: string, fim: string): number => {
   return Math.max(1, (af - ai) * 12 + (mf - mi) + 1);
 };
 
+const calcularPacientesAtendidosPeriodo = (
+  pacientesPorAno: Record<string, number> | undefined,
+  dataInicio: string,
+  dataFim: string,
+): number | null => {
+  if (!pacientesPorAno || typeof pacientesPorAno !== 'object') return null;
+  const ini = parseIsoDate(dataInicio);
+  const fim = parseIsoDate(dataFim);
+  if (!ini || !fim || ini > fim) return null;
+
+  const dIni = new Date(`${ini}T00:00:00`);
+  const dFim = new Date(`${fim}T00:00:00`);
+  if (Number.isNaN(dIni.getTime()) || Number.isNaN(dFim.getTime())) return null;
+
+  let totalPacientes = 0;
+  let algumAnoConfigurado = false;
+  const startYear = dIni.getFullYear();
+  const startMonth = dIni.getMonth();
+  const endYear = dFim.getFullYear();
+  const endMonth = dFim.getMonth();
+
+  for (let y = startYear; y <= endYear; y++) {
+    const pacAno = Number(pacientesPorAno[String(y)]) || 0;
+    const mStart = y === startYear ? startMonth : 0;
+    const mEnd = y === endYear ? endMonth : 11;
+    for (let m = mStart; m <= mEnd; m++) {
+      if (pacAno <= 0) continue;
+      algumAnoConfigurado = true;
+      const daysInMonth = new Date(y, m + 1, 0).getDate();
+      const firstDay = y === startYear && m === startMonth ? dIni.getDate() : 1;
+      const lastDay = y === endYear && m === endMonth ? dFim.getDate() : daysInMonth;
+      const overlapDays = Math.max(0, lastDay - firstDay + 1);
+      totalPacientes += (pacAno / 12) * (overlapDays / daysInMonth);
+    }
+  }
+
+  if (!algumAnoConfigurado) return null;
+  return Math.max(1, Math.round(totalPacientes));
+};
+
 const obterPeriodoAnterior = (inicio: string, fim: string): { inicio: string; fim: string } => {
   if (!inicio || !fim) return { inicio: '', fim: '' };
   const dIni = new Date(`${inicio}T12:00:00`);
@@ -397,9 +463,10 @@ const calcularNucleoPeriodo = (
   let despesasSemClassificacaoExplicit = 0;
   let despesasCompetenciaDivergenteQtd = 0;
 
-  const detalhesInferidos = new Map<string, number>();
+  const detalhesInferidos = new Map<string, { label: string; valor: number }>();
+  const despesasPorTipoMap = new Map<string, { label: string; valor: number }>();
 
-  const detalhesPorNatureza: Record<NaturezaCustoGerencial, Map<string, number>> = {
+  const detalhesPorNatureza: Record<NaturezaCustoGerencial, Map<string, { label: string; valor: number }>> = {
     fixo: new Map(),
     variavel: new Map(),
     imposto: new Map(),
@@ -434,6 +501,7 @@ const calcularNucleoPeriodo = (
     if (!explicita) despesasSemClassificacaoExplicit += 1;
 
     const catNome = String(d.tipo || d.custo || 'Outros').trim();
+    acumularDetalheMapa(despesasPorTipoMap, catNome, valor);
 
     if (!explicita && natureza !== 'nao_classificado') {
       despesasInferidasTotal += valor;
@@ -442,11 +510,11 @@ const calcularNucleoPeriodo = (
       else outrosInferidos += valor;
 
       const labelInf = `${catNome} (Inferido: ${ROTULO_NATUREZA_GERENCIAL[natureza] || natureza})`;
-      detalhesInferidos.set(labelInf, (detalhesInferidos.get(labelInf) || 0) + valor);
+      acumularDetalheMapa(detalhesInferidos, labelInf, valor);
       continue;
     }
 
-    detalhesPorNatureza[natureza].set(catNome, (detalhesPorNatureza[natureza].get(catNome) || 0) + valor);
+    acumularDetalheMapa(detalhesPorNatureza[natureza], catNome, valor);
 
     switch (natureza) {
       case 'fixo':
@@ -477,10 +545,19 @@ const calcularNucleoPeriodo = (
 
   // Receitas por canal
   let recCaixas = 0;
+  let recCaixasDinheiro = 0;
+  let recCaixasEletronico = 0;
   let recPrefeituras = 0;
   let recPlanos = 0;
   let recOngs = 0;
   let quantidadeVendas = 0;
+  const mesesComReceita = new Set<string>();
+  const registrarReceitaMes = (dataRef: string | null, val: number) => {
+    if (val > 0) {
+      quantidadeVendas += 1;
+      if (dataRef) mesesComReceita.add(dataRef.slice(0, 7));
+    }
+  };
 
   let tpvPix = 0;
   let tpvDebito = 0;
@@ -497,7 +574,9 @@ const calcularNucleoPeriodo = (
     fonteFiltroNorm.includes('caixa') ||
     fonteFiltroNorm.includes('especie') ||
     fonteFiltroNorm.includes('dinheiro') ||
-    fonteFiltroNorm.includes('pix');
+    fonteFiltroNorm.includes('pix') ||
+    fonteFiltroNorm.includes('maquininha') ||
+    fonteFiltroNorm.includes('cartao');
 
   if (incluirCanal('CAIXA_UNIDADES') && incluirCaixaPorFonte) {
     for (const cx of caixasValidos) {
@@ -514,15 +593,33 @@ const calcularNucleoPeriodo = (
       const cred = Number(cx.valorCredito) || 0;
       const out = Number(cx.valorOutros) || 0;
       const din = Number(cx.valorDinheiro) || 0;
+      const saidaCx = Number(cx.valorSaida) || 0;
       const total = calcularValorCaixaLiquido(cx);
+      const dinLiquido = din > 0 ? Math.max(0, Math.min(total, din - saidaCx)) : 0;
+      const eletLiquido = Math.max(0, total - dinLiquido);
 
-      recCaixas += total;
-      tpvPix += pix;
-      tpvDebito += deb;
-      tpvCredito += cred;
-      tpvOutros += out;
-      dinheiro += din;
-      if (total > 0) quantidadeVendas += 1;
+      if (fonteFiltroNorm === 'dinheiro') {
+        recCaixas += dinLiquido;
+        recCaixasDinheiro += dinLiquido;
+        dinheiro += dinLiquido;
+        registrarReceitaMes(dataRef, dinLiquido);
+      } else if (fonteFiltroNorm === 'pix') {
+        const pixLiq = Math.min(total, pix);
+        recCaixas += pixLiq;
+        recCaixasEletronico += pixLiq;
+        tpvPix += pixLiq;
+        registrarReceitaMes(dataRef, pixLiq);
+      } else {
+        recCaixas += total;
+        recCaixasDinheiro += dinLiquido;
+        recCaixasEletronico += eletLiquido;
+        tpvPix += pix;
+        tpvDebito += deb;
+        tpvCredito += cred;
+        tpvOutros += out;
+        dinheiro += din;
+        registrarReceitaMes(dataRef, total);
+      }
     }
   }
 
@@ -546,7 +643,7 @@ const calcularNucleoPeriodo = (
           ? Number(p.valorPago) || 0
           : Number(p.valorTotal) || Number(p.valorFaturamento) || 0;
       recPrefeituras += val;
-      if (val > 0) quantidadeVendas += 1;
+      registrarReceitaMes(dataRef, val);
     }
   }
 
@@ -570,7 +667,7 @@ const calcularNucleoPeriodo = (
           ? Number(ps.valorPago) || 0
           : Number(ps.valorTotal) || Number(ps.valorFaturamento) || 0;
       recPlanos += val;
-      if (val > 0) quantidadeVendas += 1;
+      registrarReceitaMes(dataRef, val);
     }
   }
 
@@ -594,7 +691,7 @@ const calcularNucleoPeriodo = (
           ? Number(ong.valorPago) || 0
           : Number(ong.valorTotal) || Number(ong.valorFaturamento) || 0;
       recOngs += val;
-      if (val > 0) quantidadeVendas += 1;
+      registrarReceitaMes(dataRef, val);
     }
   }
 
@@ -605,6 +702,10 @@ const calcularNucleoPeriodo = (
   if (impostos === 0 && (config.parametros?.aliquotaImpostoPadraoPct || 0) > 0 && faturamento > 0) {
     impostos = (faturamento * Number(config.parametros.aliquotaImpostoPadraoPct)) / 100;
   }
+
+  const receitaLiquida = faturamento - impostos;
+  const qtdMesesComReceita = mesesComReceita.size > 0 ? mesesComReceita.size : faturamento > 0 ? 1 : 0;
+  const receitaLiquidaMensal = qtdMesesComReceita > 0 ? receitaLiquida / qtdMesesComReceita : 0;
 
   if (depreciacaoAmortizacao === 0 && (config.parametros?.depreciacaoAmortizacaoMensal || 0) > 0) {
     depreciacaoAmortizacao = Number(config.parametros.depreciacaoAmortizacaoMensal) * numMeses;
@@ -640,10 +741,13 @@ const calcularNucleoPeriodo = (
   return {
     faturamento,
     recCaixas,
+    recCaixasDinheiro,
+    recCaixasEletronico,
     recPrefeituras,
     recPlanos,
     recOngs,
     quantidadeVendas,
+    receitaLiquidaMensal,
     custosFixos,
     custosFixosExplicitos,
     custosFixosInferidos,
@@ -661,6 +765,7 @@ const calcularNucleoPeriodo = (
     despesasCompetenciaDivergenteQtd,
     detalhesPorNatureza,
     detalhesInferidos,
+    despesasPorTipoMap,
     lucroBruto,
     margemContribuicao,
     pontoEquilibrio,
@@ -845,7 +950,30 @@ export const calcularDashboardFinanceiro = (
   const rentabilidade = investimentoTotal > 0 ? (atual.lucroLiquido / investimentoTotal) * 100 : null;
   const roe = patrimonioLiquido > 0 ? (atual.lucroLiquido / patrimonioLiquido) * 100 : null;
   const indiceCoberturaJuros = atual.juros > 0 ? atual.lucroOperacional / atual.juros : null;
-  const ticketMedio = atual.quantidadeVendas > 0 ? atual.faturamento / atual.quantidadeVendas : null;
+  const usarPacientesNoTicket = filtros.unidade === 'TODAS' && filtros.canal === 'TODOS';
+  const pacientesAtendidosPeriodo = usarPacientesNoTicket
+    ? calcularPacientesAtendidosPeriodo(p.pacientesPorAno, filtros.dataInicio, filtros.dataFim)
+    : null;
+  const pacientesAnteriorPeriodo =
+    usarPacientesNoTicket && prevRange.inicio
+      ? calcularPacientesAtendidosPeriodo(p.pacientesPorAno, prevRange.inicio, prevRange.fim)
+      : null;
+  const ticketMedioBase: 'pacientes' | 'lancamentos' =
+    pacientesAtendidosPeriodo && pacientesAtendidosPeriodo > 0 ? 'pacientes' : 'lancamentos';
+  const ticketMedio =
+    ticketMedioBase === 'pacientes' && pacientesAtendidosPeriodo
+      ? atual.faturamento / pacientesAtendidosPeriodo
+      : atual.quantidadeVendas > 0
+        ? atual.faturamento / atual.quantidadeVendas
+        : null;
+  const ticketMedioAnterior =
+    pacientesAnteriorPeriodo && pacientesAnteriorPeriodo > 0
+      ? anterior
+        ? anterior.faturamento / pacientesAnteriorPeriodo
+        : null
+      : anterior && anterior.quantidadeVendas > 0
+        ? anterior.faturamento / anterior.quantidadeVendas
+        : null;
 
   // Projetos ROI
   const projetosRoiCalculados: ProjetoRoiCalculado[] = (config.projetosRoi || []).map((proj) => {
@@ -864,9 +992,9 @@ export const calcularDashboardFinanceiro = (
 
   // DRE Gerencial
   const pctFat = (v: number) => (atual.faturamento > 0 ? (v / atual.faturamento) * 100 : 0);
-  const toDetalhes = (m: Map<string, number>) =>
-    Array.from(m.entries())
-      .map(([categoria, valor]) => ({ categoria, valor }))
+  const toDetalhes = (m: Map<string, { label: string; valor: number }>) =>
+    Array.from(m.values())
+      .map(({ label, valor }) => ({ categoria: label, valor }))
       .sort((a, b) => b.valor - a.valor);
 
   const receitaLiquida = atual.faturamento - atual.impostos;
@@ -932,6 +1060,12 @@ export const calcularDashboardFinanceiro = (
   const qtdMesesFiltro = mesesNoIntervalo(filtros.dataInicio, refFim);
   const janelaMeses = Math.min(24, Math.max(6, qtdMesesFiltro));
   const serieMensal: SerieMensalDashboard[] = [];
+  const nucleosMensais: Array<{
+    competencia: string;
+    rotulo: string;
+    nucleo: ReturnType<typeof calcularNucleoPeriodo>;
+    pacientesMes: number | null;
+  }> = [];
   let saldoAcumulado = saldoCaixa;
   const nomesMeses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
@@ -953,9 +1087,20 @@ export const calcularDashboardFinanceiro = (
       rCaixa.investimentosDespesa;
     saldoAcumulado += rCaixa.faturamento - saidasCaixa;
 
+    const rotuloMes = `${nomesMeses[dt.getMonth()]}/${String(dt.getFullYear()).slice(-2)}`;
+    const pacientesMes = usarPacientesNoTicket
+      ? calcularPacientesAtendidosPeriodo(p.pacientesPorAno, mInicio, mFim)
+      : null;
+    nucleosMensais.push({
+      competencia: comp,
+      rotulo: rotuloMes,
+      nucleo: filtros.regime === 'caixa' ? rCaixa : rComp,
+      pacientesMes,
+    });
+
     serieMensal.push({
       competencia: comp,
-      rotulo: `${nomesMeses[dt.getMonth()]}/${String(dt.getFullYear()).slice(-2)}`,
+      rotulo: rotuloMes,
       faturamento: rComp.faturamento,
       custosVariaveis: rComp.custosVariaveis,
       custosFixos: rComp.custosFixos,
@@ -1112,7 +1257,16 @@ export const calcularDashboardFinanceiro = (
     row('lucratividade', '8. Lucratividade', 'percentual', atual.lucratividade, anterior?.lucratividade ?? null, '(Lucro líquido ÷ Faturamento) × 100'),
     row('rentabilidade', '9. Rentabilidade', 'percentual', rentabilidade, null, '(Lucro líquido ÷ Investimento total) × 100'),
     row('roi', '10. ROI (Projetos / Ações)', 'percentual', roiConsolidado, null, '((Retorno − Investimento) ÷ Investimento) × 100'),
-    row('ticket_medio', '11. Ticket Médio', 'moeda', ticketMedio, anterior && anterior.quantidadeVendas > 0 ? anterior.faturamento / anterior.quantidadeVendas : null, 'Faturamento ÷ Quantidade de vendas/lançamentos'),
+    row(
+      'ticket_medio',
+      '11. Ticket Médio',
+      'moeda',
+      ticketMedio,
+      ticketMedioAnterior,
+      ticketMedioBase === 'pacientes'
+        ? 'Faturamento ÷ Pacientes atendidos no período'
+        : 'Faturamento ÷ Quantidade de vendas/lançamentos',
+    ),
     row('giro_estoque', '12. Giro de Estoque', 'vezes', giroEstoque, null, 'Custo das mercadorias consumidas ÷ Estoque médio'),
     row('custos_fixos_pct', '13. Peso dos Custos Fixos', 'percentual', custosFixosPct, anterior && anterior.faturamento > 0 ? (anterior.custosFixos / anterior.faturamento) * 100 : null, '(Custos fixos ÷ Faturamento) × 100', true),
     row('roe', '14. ROE (Retorno s/ Patrimônio)', 'percentual', roe, null, '(Lucro líquido ÷ Patrimônio líquido) × 100'),
@@ -1332,6 +1486,12 @@ export const calcularDashboardFinanceiro = (
     if (val <= 0) return;
     getRowUnidade(unidNome || 'Matriz').receitaVinculada += val;
   };
+  const receitaSemVinculoUnidade = {
+    total: 0,
+    prefeituras: 0,
+    planos: 0,
+    ongs: 0,
+  };
   for (const p of dados.faturamentosPrefeituras || []) {
     if (!fonteCorresponde(p.fonteFinanceira, filtros.fonteFinanceira)) continue;
     const dataRef =
@@ -1342,6 +1502,10 @@ export const calcularDashboardFinanceiro = (
     if (!dentroDoPeriodo(dataRef, filtros.dataInicio, filtros.dataFim)) continue;
     const val = filtros.regime === 'caixa' ? Number(p.valorPago) || 0 : Number(p.valorTotal) || Number(p.valorFaturamento) || 0;
     const unid = resolverUnidadePorVinculo((p as { unidadeNome?: string }).unidadeNome, p.prefeitura, dados.vinculosPrefeituras);
+    if (!unid) {
+      receitaSemVinculoUnidade.prefeituras += val;
+      receitaSemVinculoUnidade.total += val;
+    }
     acumularReceitaVinculadaUnidade(unid || 'Sem Vínculo de Unidade', val);
   }
   for (const ps of dados.faturamentosPlanos || []) {
@@ -1354,6 +1518,10 @@ export const calcularDashboardFinanceiro = (
     if (!dentroDoPeriodo(dataRef, filtros.dataInicio, filtros.dataFim)) continue;
     const val = filtros.regime === 'caixa' ? Number(ps.valorPago) || 0 : Number(ps.valorTotal) || Number(ps.valorFaturamento) || 0;
     const unid = resolverUnidadePorVinculo(ps.unidadeNome || ps.unidade, ps.planoSaude, dados.vinculosPlanos);
+    if (!unid) {
+      receitaSemVinculoUnidade.planos += val;
+      receitaSemVinculoUnidade.total += val;
+    }
     acumularReceitaVinculadaUnidade(unid || 'Sem Vínculo de Unidade', val);
   }
   for (const ong of dados.faturamentosOngs || []) {
@@ -1366,6 +1534,10 @@ export const calcularDashboardFinanceiro = (
     if (!dentroDoPeriodo(dataRef, filtros.dataInicio, filtros.dataFim)) continue;
     const val = filtros.regime === 'caixa' ? Number(ong.valorPago) || 0 : Number(ong.valorTotal) || Number(ong.valorFaturamento) || 0;
     const unid = resolverUnidadePorVinculo((ong as { unidadeNome?: string }).unidadeNome, ong.ong, dados.vinculosOngs);
+    if (!unid) {
+      receitaSemVinculoUnidade.ongs += val;
+      receitaSemVinculoUnidade.total += val;
+    }
     acumularReceitaVinculadaUnidade(unid || 'Sem Vínculo de Unidade', val);
   }
 
@@ -1412,6 +1584,21 @@ export const calcularDashboardFinanceiro = (
     }
   }
 
+  const cfgUnidadesMap = dados.configUnidadesFaturamento || {};
+  const temConfigUnidadesExplicitas = Object.keys(cfgUnidadesMap).length > 0;
+  const isUnidadePrefixoPm = (nome?: string | null): boolean => /^pm(?:\s+|[-_/]|$)/.test(normTexto(nome));
+  const isUnidadeMarcadaFaturamento = (uNome: string): boolean => {
+    if (!uNome || uNome === 'Sem Vínculo de Unidade') return false;
+    const canon = obterNomeCanonicoUnidade(uNome);
+    if (isUnidadePrefixoPm(uNome) || isUnidadePrefixoPm(canon)) return false;
+    if (!temConfigUnidadesExplicitas) return true;
+    const keyCanon = normalizarTexto(canon);
+    const keyRaw = normalizarTexto(uNome);
+    const cfg = cfgUnidadesMap[keyCanon] || cfgUnidadesMap[keyRaw];
+    if (!cfg) return false;
+    return cfg.temFaturamento !== false;
+  };
+
   const desempenhoPorUnidade: DesempenhoUnidadeRow[] = Array.from(mapaUnidade.values())
     .map((r) => {
       const receitaTotal = r.receitaCaixas + r.receitaVinculada;
@@ -1427,24 +1614,44 @@ export const calcularDashboardFinanceiro = (
     })
     .filter(
       (r) =>
-        r.receitaTotal > 0 ||
-        r.faturamentoWorklab > 0 ||
-        r.custosDespesas > 0 ||
-        r.caixasPendentesQtd > 0 ||
-        r.comissoesPrevistas > 0,
+        isUnidadeMarcadaFaturamento(r.unidade) &&
+        (r.receitaTotal > 0 ||
+          r.faturamentoWorklab > 0 ||
+          r.custosDespesas > 0 ||
+          r.caixasPendentesQtd > 0 ||
+          r.comissoesPrevistas > 0),
     )
     .sort((a, b) => (b.receitaTotal + b.faturamentoWorklab) - (a.receitaTotal + a.faturamentoWorklab));
 
-  // Resumo por Fonte Financeira / Banco
+  // Resumo por Fonte Financeira / Banco (agrupado sem diferenciar maiúsculas/minúsculas ou acentos)
   const fontesMap = new Map<string, FonteFinanceiraResumoRow>();
-  const fontesNomesSet = new Set<string>(dados.catalogos?.fonte_financeira || []);
+  const fontesNomesMap = new Map<string, string>();
+  const registrarNomeFonteDisponivel = (raw?: string | null) => {
+    const label = String(raw || '').trim();
+    if (!label) return;
+    const key = normTexto(label);
+    if (!key || key === 'nao informada') return;
+    fontesNomesMap.set(key, escolherMelhorRotulo(fontesNomesMap.get(key), label));
+  };
+  for (const fCat of dados.catalogos?.fonte_financeira || []) {
+    registrarNomeFonteDisponivel(fCat);
+  }
   const getFonteRow = (fonteRaw?: string | null): FonteFinanceiraResumoRow => {
     const label = String(fonteRaw || '').trim() || 'Não informada';
-    if (label !== 'Não informada') fontesNomesSet.add(label);
-    let r = fontesMap.get(label);
+    const key = normTexto(label) || 'nao informada';
+    if (label !== 'Não informada') registrarNomeFonteDisponivel(label);
+    let r = fontesMap.get(key);
     if (!r) {
-      r = { fonte: label, entradas: 0, saidas: 0, saldoPeriodo: 0, recebiveisPendentes: 0 };
-      fontesMap.set(label, r);
+      r = {
+        fonte: fontesNomesMap.get(key) || label,
+        entradas: 0,
+        saidas: 0,
+        saldoPeriodo: 0,
+        recebiveisPendentes: 0,
+      };
+      fontesMap.set(key, r);
+    } else if (label !== 'Não informada') {
+      r.fonte = escolherMelhorRotulo(r.fonte, label);
     }
     return r;
   };
@@ -1463,8 +1670,11 @@ export const calcularDashboardFinanceiro = (
     const val = Number(d.valor) || 0;
     if (val > 0) getFonteRow(d.fonte_financeira).saidas += val;
   }
-  if (atual.recCaixas > 0) {
-    getFonteRow('Caixas & Maquininha / Espécie').entradas += atual.recCaixas;
+  if (atual.recCaixasDinheiro > 0) {
+    getFonteRow('Dinheiro').entradas += atual.recCaixasDinheiro;
+  }
+  if (atual.recCaixasEletronico > 0) {
+    getFonteRow('Caixas & Maquininha (Pix/Cartão)').entradas += atual.recCaixasEletronico;
   }
   const registrarReceitaFonte = (
     fonte: string | undefined,
@@ -1520,7 +1730,124 @@ export const calcularDashboardFinanceiro = (
     despesasCompetenciaDivergenteQtd: atual.despesasCompetenciaDivergenteQtd,
     amostrasPendentesLotesCount,
     comissoesPrevistasTotal,
-    fontesDisponiveis: Array.from(fontesNomesSet).filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    fontesDisponiveis: Array.from(fontesNomesMap.values())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b, 'pt-BR')),
+  };
+
+  const montarMapaVariaveisNucleo = (
+    n: ReturnType<typeof calcularNucleoPeriodo>,
+    pacientesScope: number | null = null,
+  ): Record<string, number> => {
+    const despesasTotais =
+      n.custosFixos +
+      n.custosVariaveis +
+      n.despesasInferidasTotal +
+      n.despesasNaoClassificadas +
+      n.impostos +
+      n.juros +
+      n.depreciacaoAmortizacao;
+    return {
+      faturamento: n.faturamento,
+      receita_liquida: n.faturamento - n.impostos,
+      receita_caixas: n.recCaixas,
+      receita_prefeituras: n.recPrefeituras,
+      receita_planos: n.recPlanos,
+      receita_ongs: n.recOngs,
+      tpv: n.tpv.totalTpv,
+      tpv_pix: n.tpv.pix,
+      tpv_debito: n.tpv.debito,
+      tpv_credito: n.tpv.credito,
+      dinheiro_caixas: n.recCaixasDinheiro,
+      ticket_medio:
+        pacientesScope && pacientesScope > 0
+          ? n.faturamento / pacientesScope
+          : n.quantidadeVendas > 0
+            ? n.faturamento / n.quantidadeVendas
+            : 0,
+      receita_liquida_mensal: n.receitaLiquidaMensal,
+      qtd_pacientes: pacientesScope ?? 0,
+      qtd_vendas: n.quantidadeVendas,
+      custos_fixos: n.custosFixos,
+      custos_variaveis: n.custosVariaveis,
+      despesas_totais: despesasTotais,
+      impostos: n.impostos,
+      juros: n.juros,
+      depreciacao: n.depreciacaoAmortizacao,
+      investimentos_capex: n.investimentosDespesa,
+      lucro_bruto: n.lucroBruto,
+      margem_contribuicao: n.margemContribuicao,
+      ebitda: n.ebitda,
+      margem_ebitda: n.margemEbitda,
+      lucro_operacional: n.lucroOperacional,
+      lucro_liquido: n.lucroLiquido,
+      margem_lucro: n.margemLucro,
+      ponto_equilibrio: n.pontoEquilibrio ?? 0,
+      saldo_caixa_bancos: saldoCaixa,
+      ativo_circulante: ativoCirculante,
+      passivo_circulante: passivoCirculante,
+      capital_giro: capitalGiro,
+      liquidez_corrente: liquidezCorrente ?? 0,
+      recebiveis_pendentes: recebiveisPendentesTotal,
+      recebiveis_atrasados: recebiveisAtrasadosTotal,
+      obrigacoes_pendentes: obrigacoesPendentesTotal,
+      valor_estoque: valorEstoqueAtual,
+      cmv_periodo: cmvPeriodo,
+      giro_estoque: giroEstoque ?? 0,
+      investimento_total: investimentoTotal,
+      patrimonio_liquido: patrimonioLiquido,
+      roe: roe ?? 0,
+      rentabilidade: rentabilidade ?? 0,
+      roi_projetos: roiConsolidado ?? 0,
+    };
+  };
+
+  const toDespesasPorTipoObj = (m: Map<string, { label: string; valor: number }>): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const { label, valor } of m.values()) {
+      out[label] = valor;
+    }
+    return out;
+  };
+
+  const fontesEntradaPeriodo: Record<string, number> = {};
+  const fontesSaidaPeriodo: Record<string, number> = {};
+  for (const f of resumoPorFonteFinanceira) {
+    fontesEntradaPeriodo[f.fonte] = f.entradas;
+    fontesSaidaPeriodo[f.fonte] = f.saidas;
+  }
+
+  const tiposDespesaMap = new Map<string, string>();
+  for (const t of dados.catalogos?.tipo || []) {
+    const limpo = String(t || '').trim();
+    if (limpo) tiposDespesaMap.set(normTexto(limpo), limpo);
+  }
+  for (const [k, { label }] of atual.despesasPorTipoMap.entries()) {
+    tiposDespesaMap.set(k, escolherMelhorRotulo(tiposDespesaMap.get(k), label));
+  }
+
+  const contextoFormulas = {
+    variaveisPeriodo: montarMapaVariaveisNucleo(atual, pacientesAtendidosPeriodo),
+    variaveisAnterior: anterior ? montarMapaVariaveisNucleo(anterior, pacientesAnteriorPeriodo) : null,
+    despesasPorTipoPeriodo: toDespesasPorTipoObj(atual.despesasPorTipoMap),
+    despesasPorTipoAnterior: anterior ? toDespesasPorTipoObj(anterior.despesasPorTipoMap) : null,
+    fontesEntradaPeriodo,
+    fontesSaidaPeriodo,
+    tiposDespesaDisponiveis: Array.from(tiposDespesaMap.values()).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    seriesMensais: nucleosMensais.map((m) => ({
+      competencia: m.competencia,
+      rotulo: m.rotulo,
+      variaveis: montarMapaVariaveisNucleo(m.nucleo, m.pacientesMes),
+      despesasPorTipo: toDespesasPorTipoObj(m.nucleo.despesasPorTipoMap),
+    })),
+    unidadesSeries: desempenhoPorUnidade.map((u) => {
+      const nUnid = calcularNucleoPeriodo(dados, { ...filtros, unidade: u.unidade });
+      return {
+        unidade: u.unidade,
+        variaveis: montarMapaVariaveisNucleo(nUnid),
+        despesasPorTipo: toDespesasPorTipoObj(nUnid.despesasPorTipoMap),
+      };
+    }),
   };
 
   return {
@@ -1538,6 +1865,8 @@ export const calcularDashboardFinanceiro = (
     rentabilidade,
     roiConsolidado,
     ticketMedio,
+    pacientesAtendidosPeriodo,
+    ticketMedioBase,
     quantidadeVendas: atual.quantidadeVendas,
     giroEstoque,
     custosFixos: atual.custosFixos,
@@ -1583,8 +1912,10 @@ export const calcularDashboardFinanceiro = (
     comparativoIndicadores,
     diagnosticos,
     desempenhoPorUnidade,
+    receitaSemVinculoUnidade,
     resumoPorFonteFinanceira,
     auditoria,
+    contextoFormulas,
     completude: {
       temParametrosPatrimoniais: saldoCaixa > 0 || investimentoTotal > 0 || patrimonioLiquido > 0,
       temPatrimonioLiquido: patrimonioLiquido > 0,

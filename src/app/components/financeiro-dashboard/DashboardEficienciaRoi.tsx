@@ -247,7 +247,11 @@ export default function DashboardEficienciaRoi({
               </div>
             </div>
             <p className="text-[11px] text-slate-500">
-              Base: {resultado.quantidadeVendas} lançamento(s) de receita e {resultado.projetosRoiCalculados.length} projeto(s).
+              Base:{' '}
+              {resultado.pacientesAtendidosPeriodo
+                ? `${resultado.pacientesAtendidosPeriodo.toLocaleString('pt-BR')} paciente(s) no período`
+                : `${resultado.quantidadeVendas} lançamento(s) de receita`}{' '}
+              e {resultado.projetosRoiCalculados.length} projeto(s).
             </p>
           </div>
         </div>

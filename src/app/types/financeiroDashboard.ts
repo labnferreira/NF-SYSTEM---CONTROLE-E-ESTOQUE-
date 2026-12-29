@@ -5,7 +5,10 @@ import type { FaturamentoPrefeituraItem } from '../utils/prefeiturasFaturamentoA
 import type { FaturamentoPlanoSaudeItem } from '../utils/planosSaudeFaturamentoApi';
 import type { FaturamentoOngItem } from '../utils/ongsFaturamentoApi';
 import type { EstoqueHistoricoEvento } from '../utils/estoqueHistoricoApi';
-import type { FaturamentoUnidadeMesItem } from '../services/faturamentoUnidadesService';
+import type {
+  FaturamentoUnidadeMesItem,
+  MapaConfiguracaoUnidades,
+} from '../services/faturamentoUnidadesService';
 import type { MapaRegrasComissao } from '../services/comissoesService';
 
 export type RegimeContabil = 'competencia' | 'caixa';
@@ -34,6 +37,7 @@ export interface ParametrosPatrimoniaisConfig {
   patrimonioLiquido: number;
   aliquotaImpostoPadraoPct: number;
   depreciacaoAmortizacaoMensal: number;
+  pacientesPorAno?: Record<string, number>;
   updatedAt?: string;
 }
 
@@ -78,6 +82,26 @@ export interface ProjetoRoiItem {
   updatedAt: string;
 }
 
+export type FormatoFormulaPersonalizada = 'moeda' | 'percentual' | 'indice' | 'numero';
+export type TipoGraficoFormula = 'barra' | 'linha' | 'area' | 'nenhum';
+export type DimensaoGraficoFormula = 'mensal' | 'unidade';
+
+export interface FormulaPersonalizadaItem {
+  id: string;
+  nome: string;
+  descricao?: string;
+  expressao: string;
+  formato: FormatoFormulaPersonalizada;
+  tipoGrafico: TipoGraficoFormula;
+  dimensaoGrafico?: DimensaoGraficoFormula;
+  metaValor?: number | null;
+  metaDirecao?: 'maior_melhor' | 'menor_melhor';
+  cor?: string;
+  incluirNaExportacao?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DashboardFinanceiroConfig {
   parametros: ParametrosPatrimoniaisConfig;
   classificacaoPorDespesaId?: Record<string, NaturezaCustoGerencial>;
@@ -85,6 +109,7 @@ export interface DashboardFinanceiroConfig {
   classificacaoPorCusto: Record<string, NaturezaCustoGerencial>;
   metas: Record<IndicadorChave, MetaIndicadorConfig>;
   projetosRoi: ProjetoRoiItem[];
+  formulasPersonalizadas?: FormulaPersonalizadaItem[];
   updatedAt?: string;
 }
 
@@ -125,6 +150,7 @@ export interface DashboardDadosBrutos {
   faturamentosPlanos: FaturamentoPlanoSaudeItem[];
   faturamentosOngs: FaturamentoOngItem[];
   faturamentoUnidadesItens?: FaturamentoUnidadeMesItem[];
+  configUnidadesFaturamento?: MapaConfiguracaoUnidades;
   metasUnidadesConfig?: Record<string, any>;
   regrasComissaoPorMes?: Record<string, MapaRegrasComissao>;
   amostrasPendentesLotesCount?: number;
@@ -263,6 +289,8 @@ export interface DashboardFinanceiroResultado {
   rentabilidade: number | null;
   roiConsolidado: number | null;
   ticketMedio: number | null;
+  pacientesAtendidosPeriodo?: number | null;
+  ticketMedioBase?: 'pacientes' | 'lancamentos';
   quantidadeVendas: number;
   giroEstoque: number | null;
   custosFixos: number;
@@ -314,8 +342,34 @@ export interface DashboardFinanceiroResultado {
   comparativoIndicadores: ComparativoIndicadorRow[];
   diagnosticos: DiagnosticoItem[];
   desempenhoPorUnidade?: DesempenhoUnidadeRow[];
+  receitaSemVinculoUnidade?: {
+    total: number;
+    prefeituras: number;
+    planos: number;
+    ongs: number;
+  };
   resumoPorFonteFinanceira?: FonteFinanceiraResumoRow[];
   auditoria?: AuditoriaFinanceiraResumo;
+  contextoFormulas?: {
+    variaveisPeriodo: Record<string, number>;
+    variaveisAnterior: Record<string, number> | null;
+    despesasPorTipoPeriodo: Record<string, number>;
+    despesasPorTipoAnterior: Record<string, number> | null;
+    fontesEntradaPeriodo: Record<string, number>;
+    fontesSaidaPeriodo: Record<string, number>;
+    tiposDespesaDisponiveis: string[];
+    seriesMensais: Array<{
+      competencia: string;
+      rotulo: string;
+      variaveis: Record<string, number>;
+      despesasPorTipo: Record<string, number>;
+    }>;
+    unidadesSeries: Array<{
+      unidade: string;
+      variaveis: Record<string, number>;
+      despesasPorTipo: Record<string, number>;
+    }>;
+  };
   completude: {
     temParametrosPatrimoniais: boolean;
     temPatrimonioLiquido: boolean;

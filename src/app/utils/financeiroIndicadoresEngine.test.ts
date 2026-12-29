@@ -675,4 +675,247 @@ describe('financeiroIndicadoresEngine', () => {
     expect(res.despesasNaoClassificadas).toBe(1200);
     expect(res.ebitda).toBe(-(10000 + 6000 + 6500 + 1200));
   });
+
+  it('filtra Resultado por Unidade apenas para unidades marcadas como Faturamento, oculta prefixo PM e contabiliza receitaSemVinculoUnidade separadamente', () => {
+    const base = criarDadosMock();
+    base.configUnidadesFaturamento = {
+      matriz: { unidadeNome: 'Matriz', temFaturamento: true, temMeta: true, visivelNoFaturamento: true },
+      detran: { unidadeNome: 'DETRAN', temFaturamento: false, temMeta: false, visivelNoFaturamento: false },
+      'pm brejinho': { unidadeNome: 'PM Brejinho', temFaturamento: true, temMeta: true, visivelNoFaturamento: true },
+    };
+    base.despesas = [
+      { id: 99, tipo: 'Insumos', custo: 'Variável', unidade: 'PM Brejinho', valor: 1200, competencia: '2026-12-01' },
+    ];
+    base.caixas = [
+      {
+        id: 'cx-m',
+        unidadeNome: 'Matriz',
+        dataCaixa: '2026-12-10',
+        dataRecebimento: '2026-12-10',
+        valorDinheiro: 10000,
+        valorPix: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorOutros: 0,
+        valorTotal: 10000,
+        status: 'conferido',
+        responsavel: 'Ana',
+      },
+      {
+        id: 'cx-d',
+        unidadeNome: 'DETRAN',
+        dataCaixa: '2026-12-10',
+        dataRecebimento: '2026-12-10',
+        valorDinheiro: 5000,
+        valorPix: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorOutros: 0,
+        valorTotal: 5000,
+        status: 'conferido',
+        responsavel: 'Bia',
+      },
+    ];
+
+    const res = calcularDashboardFinanceiro(base, filtrosBase);
+    const nomesUnidades = (res.desempenhoPorUnidade || []).map((u) => u.unidade);
+    expect(nomesUnidades).toContain('Matriz');
+    expect(nomesUnidades).not.toContain('DETRAN');
+    expect(nomesUnidades).not.toContain('PM Brejinho');
+    expect(nomesUnidades).not.toContain('Sem Vínculo de Unidade');
+    expect(res.receitaSemVinculoUnidade?.total).toBe(30000);
+    expect(res.receitaSemVinculoUnidade?.prefeituras).toBe(30000);
+  });
+
+  it('unifica fontes financeiras com mesma palavra independente de maiúsculas/minúsculas (ex: Sicredi e SICREDI)', () => {
+    const base = criarDadosMock();
+    base.caixas = [];
+    base.despesas = [
+      { id: 1, tipo: 'Aluguel', custo: 'Fixo', unidade: 'Matriz', fonte_financeira: 'Sicredi', valor: 1000, competencia: '2026-12-01' },
+      { id: 2, tipo: 'Energia', custo: 'Fixo', unidade: 'Matriz', fonte_financeira: 'Inter', valor: 500, competencia: '2026-12-01' },
+    ];
+    base.faturamentosPrefeituras = [
+      {
+        id: 'p1',
+        prefeitura: 'PM Teste',
+        periodoInicial: '2026-12-01',
+        periodoFinal: '2026-12-31',
+        numeroNotaFiscal: '1',
+        dataEmissao: '2026-12-10',
+        valorFaturamento: 3000,
+        acrescimosOuParcelas: 0,
+        valorTotal: 3000,
+        valorPago: 2000,
+        valorPendente: 1000,
+        vencimento: '2026-12-20',
+        dataPagamento: '2026-12-12',
+        status: 'PARCIAL',
+        formaPagamento: 'TED',
+        fonteFinanceira: 'SICREDI',
+      },
+    ];
+    base.faturamentosPlanos = [
+      {
+        id: 'ps1',
+        planoSaude: 'Plano A',
+        periodoInicial: '2026-12-01',
+        periodoFinal: '2026-12-31',
+        numeroNotaFiscal: '2',
+        dataEmissao: '2026-12-10',
+        valorFaturamento: 1500,
+        acrescimosOuParcelas: 0,
+        valorTotal: 1500,
+        valorPago: 1500,
+        valorPendente: 0,
+        vencimento: '2026-12-20',
+        dataPagamento: '2026-12-15',
+        status: 'PAGO',
+        formaPagamento: 'PIX',
+        fonteFinanceira: 'INTER',
+      },
+    ];
+
+    const res = calcularDashboardFinanceiro(base, filtrosBase);
+    const fontes = res.resumoPorFonteFinanceira || [];
+    expect(fontes).toHaveLength(2);
+
+    const sicredi = fontes.find((f) => f.fonte.toLowerCase() === 'sicredi');
+    expect(sicredi?.fonte).toBe('Sicredi');
+    expect(sicredi?.entradas).toBe(3000);
+    expect(sicredi?.saidas).toBe(1000);
+    expect(sicredi?.saldoPeriodo).toBe(2000);
+    expect(sicredi?.recebiveisPendentes).toBe(1000);
+
+    const inter = fontes.find((f) => f.fonte.toLowerCase() === 'inter');
+    expect(inter?.fonte).toBe('Inter');
+    expect(inter?.entradas).toBe(1500);
+    expect(inter?.saidas).toBe(500);
+    expect(inter?.saldoPeriodo).toBe(1000);
+
+    expect(res.auditoria?.fontesDisponiveis.filter((f) => f.toLowerCase() === 'sicredi')).toHaveLength(1);
+  });
+
+  it('credita a parcela em dinheiro dos Caixas Diários na fonte Dinheiro e o restante em Caixas & Maquininha', () => {
+    const base = criarDadosMock();
+    base.faturamentosPrefeituras = [];
+    base.despesas = [
+      { id: 1, tipo: 'Compra', custo: 'Variável', unidade: 'Matriz', fonte_financeira: 'Dinheiro', valor: 2500, competencia: '2026-12-01' },
+    ];
+    base.caixas = [
+      {
+        id: 'cx-din',
+        unidadeNome: 'Matriz',
+        dataCaixa: '2026-12-10',
+        dataRecebimento: '2026-12-10',
+        valorDinheiro: 10000,
+        valorSaida: 1000,
+        valorPix: 3000,
+        valorDebito: 2000,
+        valorCredito: 5000,
+        valorOutros: 0,
+        valorTotal: 19000,
+        status: 'conferido',
+        responsavel: 'Ana',
+      },
+    ];
+
+    const res = calcularDashboardFinanceiro(base, filtrosBase);
+    const fontes = res.resumoPorFonteFinanceira || [];
+    const dinRow = fontes.find((f) => f.fonte === 'Dinheiro');
+    const eletRow = fontes.find((f) => f.fonte === 'Caixas & Maquininha (Pix/Cartão)');
+
+    expect(dinRow?.entradas).toBe(9000);
+    expect(dinRow?.saidas).toBe(2500);
+    expect(dinRow?.saldoPeriodo).toBe(6500);
+    expect(eletRow?.entradas).toBe(10000);
+  });
+
+  it('calcula receita_liquida_mensal dividindo a receita líquida pelos meses com movimentação no período', () => {
+    const base = criarDadosMock();
+    base.faturamentosPrefeituras = [];
+    base.faturamentosPlanos = [];
+    base.faturamentosOngs = [];
+    base.caixas = [
+      {
+        id: 'cx-out',
+        unidadeNome: 'Matriz',
+        dataCaixa: '2026-10-05',
+        dataRecebimento: '2026-10-05',
+        valorDinheiro: 10000,
+        valorSaida: 0,
+        valorPix: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorOutros: 0,
+        valorTotal: 10000,
+        status: 'conferido',
+        responsavel: 'Ana',
+      },
+      {
+        id: 'cx-dez-1',
+        unidadeNome: 'Matriz',
+        dataCaixa: '2026-12-10',
+        dataRecebimento: '2026-12-10',
+        valorDinheiro: 12000,
+        valorSaida: 0,
+        valorPix: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorOutros: 0,
+        valorTotal: 12000,
+        status: 'conferido',
+        responsavel: 'Ana',
+      },
+      {
+        id: 'cx-dez-2',
+        unidadeNome: 'Matriz',
+        dataCaixa: '2026-12-20',
+        dataRecebimento: '2026-12-20',
+        valorDinheiro: 8000,
+        valorSaida: 0,
+        valorPix: 0,
+        valorDebito: 0,
+        valorCredito: 0,
+        valorOutros: 0,
+        valorTotal: 8000,
+        status: 'conferido',
+        responsavel: 'Ana',
+      },
+    ];
+
+    // Período de 4 meses (Set a Dez), mas apenas Outubro e Dezembro têm receita (total R$ 30.000 em 2 meses ativos)
+    const res = calcularDashboardFinanceiro(base, {
+      ...filtrosBase,
+      dataInicio: '2026-09-01',
+      dataFim: '2026-12-31',
+    });
+
+    expect(res.faturamento).toBe(30000);
+    expect(res.impostos).toBe(5000);
+    expect(res.contextoFormulas.variaveisPeriodo.receita_liquida).toBe(25000);
+    expect(res.ticketMedio).toBe(10000); // 30.000 / 3 lançamentos
+    expect(res.contextoFormulas.variaveisPeriodo.receita_liquida_mensal).toBe(12500); // (30.000 - 5.000) / 2 meses com receita
+  });
+
+  it('usa pacientesPorAno proporcional ao período filtrado para calcular o Ticket Médio real e qtd_pacientes', () => {
+    const base = criarDadosMock();
+    base.config.parametros.pacientesPorAno = { '2026': 12000 }; // 1.000 pacientes/mês
+
+    // Filtro de 1 mês (Dezembro/2026): Faturamento = 100.000, Pacientes proporcionais = 1.000 => Ticket Médio = R$ 100,00
+    const resMes = calcularDashboardFinanceiro(base, filtrosBase);
+    expect(resMes.ticketMedioBase).toBe('pacientes');
+    expect(resMes.pacientesAtendidosPeriodo).toBe(1000);
+    expect(resMes.ticketMedio).toBe(100);
+    expect(resMes.contextoFormulas.variaveisPeriodo.qtd_pacientes).toBe(1000);
+    expect(resMes.contextoFormulas.variaveisPeriodo.ticket_medio).toBe(100);
+
+    // Filtro anual completo (2026): Faturamento = 100.000, Pacientes = 12.000 => Ticket Médio = 100.000 / 12.000
+    const resAno = calcularDashboardFinanceiro(base, {
+      ...filtrosBase,
+      dataInicio: '2026-01-01',
+      dataFim: '2026-12-31',
+    });
+    expect(resAno.pacientesAtendidosPeriodo).toBe(12000);
+    expect(resAno.ticketMedio).toBeCloseTo(100000 / 12000, 2);
+  });
 });

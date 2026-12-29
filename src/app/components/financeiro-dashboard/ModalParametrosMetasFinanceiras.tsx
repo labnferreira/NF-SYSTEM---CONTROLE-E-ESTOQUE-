@@ -61,12 +61,44 @@ export default function ModalParametrosMetasFinanceiras({
   const [aba, setAba] = useState<'patrimonio' | 'metas' | 'classificacao'>('patrimonio');
   const [draft, setDraft] = useState<DashboardFinanceiroConfig>(config);
   const [salvando, setSalvando] = useState(false);
+  const [novoAnoPaciente, setNovoAnoPaciente] = useState('');
+  const [anosExtrasPacientes, setAnosExtrasPacientes] = useState<string[]>([]);
 
   useEffect(() => {
     if (aberto) {
       setDraft(config);
+      setNovoAnoPaciente('');
+      setAnosExtrasPacientes([]);
     }
   }, [aberto, config]);
+
+  const anosPacientes = Array.from(
+    new Set([
+      ...Object.keys(draft.parametros.pacientesPorAno || {}),
+      ...anosExtrasPacientes,
+    ]),
+  )
+    .filter((a) => /^\d{4}$/.test(a))
+    .sort((a, b) => Number(a) - Number(b));
+
+  const handleAdicionarAnoPaciente = () => {
+    const anoLimpo = novoAnoPaciente.trim();
+    if (!/^\d{4}$/.test(anoLimpo)) return;
+    setAnosExtrasPacientes((prev) => (prev.includes(anoLimpo) ? prev : [...prev, anoLimpo]));
+    setNovoAnoPaciente('');
+  };
+
+  const handleRemoverAnoPaciente = (ano: string) => {
+    setAnosExtrasPacientes((prev) => prev.filter((a) => a !== ano));
+    setDraft((d) => {
+      const atual = { ...(d.parametros.pacientesPorAno || {}) };
+      delete atual[ano];
+      return {
+        ...d,
+        parametros: { ...d.parametros, pacientesPorAno: atual },
+      };
+    });
+  };
 
   const handleSalvar = async () => {
     setSalvando(true);
@@ -235,6 +267,88 @@ export default function ModalParametrosMetasFinanceiras({
                 }
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
+            </div>
+
+            <div className="sm:col-span-2 rounded-xl border border-blue-200/80 bg-blue-50/40 p-3 space-y-2.5 mt-1">
+              <div>
+                <p className="text-xs font-bold text-slate-800">
+                  Quantidade de Pacientes Atendidos por Ano (Base do Ticket Médio)
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Informe o total anual de pacientes atendidos. Na visão consolidada (Todas as Unidades e Todos os Canais), o Ticket Médio divide o faturamento pelos pacientes proporcionais ao período filtrado; se ficar vazio ou zerado, usa a quantidade de lançamentos/fechamentos.
+                </p>
+              </div>
+              {anosPacientes.length === 0 ? (
+                <p className="text-[11px] text-slate-500 italic">
+                  Nenhum ano adicionado ainda. Digite o ano abaixo e clique em &ldquo;+ Adicionar ano&rdquo;.
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {anosPacientes.map((ano) => (
+                    <div key={ano} className="rounded-lg border border-slate-200 bg-white p-2">
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <label
+                          htmlFor={`pacientes-ano-${ano}`}
+                          className="block text-[11px] font-semibold text-slate-600"
+                        >
+                          Pacientes em {ano}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoverAnoPaciente(ano)}
+                          title={`Remover ano ${ano}`}
+                          className="text-[10px] font-semibold text-slate-400 hover:text-rose-600 cursor-pointer"
+                        >
+                          Remover
+                        </button>
+                      </div>
+                      <input
+                        id={`pacientes-ano-${ano}`}
+                        type="number"
+                        min="0"
+                        step="1"
+                        placeholder="Ex: 24000"
+                        value={draft.parametros.pacientesPorAno?.[ano] ?? ''}
+                        onChange={(e) => {
+                          const val = Math.max(0, Math.round(Number(e.target.value) || 0));
+                          setDraft((d) => {
+                            const atual = { ...(d.parametros.pacientesPorAno || {}) };
+                            if (val > 0) {
+                              atual[ano] = val;
+                            } else {
+                              delete atual[ano];
+                            }
+                            return {
+                              ...d,
+                              parametros: { ...d.parametros, pacientesPorAno: atual },
+                            };
+                          });
+                        }}
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  type="number"
+                  min="2000"
+                  max="2100"
+                  step="1"
+                  placeholder="Ano (ex: 2026)"
+                  value={novoAnoPaciente}
+                  onChange={(e) => setNovoAnoPaciente(e.target.value)}
+                  className="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleAdicionarAnoPaciente}
+                  className="rounded-lg border border-[#2952F3]/30 bg-white px-2.5 py-1 text-xs font-semibold text-[#2952F3] hover:bg-[#F0F4FF] cursor-pointer"
+                >
+                  + Adicionar ano
+                </button>
+              </div>
             </div>
           </div>
         ) : aba === 'metas' ? (

@@ -29,7 +29,9 @@ export default function DashboardHeroKpis({ resultado }: DashboardHeroKpisProps)
       id: 'faturamento',
       titulo: 'Faturamento Bruto',
       valor: formatMoney(resultado.faturamento),
-      subtexto: `${resultado.quantidadeVendas} lançamento(s) • Ticket médio: ${formatMoney(resultado.ticketMedio)}`,
+      subtexto: resultado.pacientesAtendidosPeriodo
+        ? `${resultado.pacientesAtendidosPeriodo.toLocaleString('pt-BR')} paciente(s) • Ticket médio: ${formatMoney(resultado.ticketMedio)}`
+        : `${resultado.quantidadeVendas} lançamento(s) • Ticket médio: ${formatMoney(resultado.ticketMedio)}`,
       variacao: varFat,
       icon: DollarSign,
       corCaixa: 'bg-blue-50 text-[#2952F3] border-blue-200/80',

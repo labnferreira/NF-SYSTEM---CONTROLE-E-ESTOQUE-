@@ -1,5 +1,11 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
-import type { DashboardDadosBrutos, DashboardFinanceiroConfig, ProdutoEstoqueResumo, ProjetoRoiItem } from '../types/financeiroDashboard';
+import type {
+  DashboardDadosBrutos,
+  DashboardFinanceiroConfig,
+  FormulaPersonalizadaItem,
+  ProdutoEstoqueResumo,
+  ProjetoRoiItem,
+} from '../types/financeiroDashboard';
 import { criarConfigPadraoDashboard } from './financeiroIndicadoresEngine';
 import {
   financeiroListarCaixasDiarios,
@@ -21,6 +27,7 @@ import { buildAuthHeaders } from './requestAuth';
 import { getSession } from './session';
 import {
   isTestEnvSemMockFetch,
+  obterConfiguracaoUnidades,
   obterFaturamentoUnidadesMes,
   obterMetasConfigUnidades,
   type FaturamentoUnidadeMesItem,
@@ -54,6 +61,10 @@ const mesclarConfig = (parcial?: Partial<DashboardFinanceiroConfig> | null): Das
     parametros: {
       ...padrao.parametros,
       ...(parcial.parametros || {}),
+      pacientesPorAno: {
+        ...(padrao.parametros.pacientesPorAno || {}),
+        ...(parcial.parametros?.pacientesPorAno || {}),
+      },
     },
     classificacaoPorDespesaId: {
       ...(parcial.classificacaoPorDespesaId || {}),
@@ -69,6 +80,7 @@ const mesclarConfig = (parcial?: Partial<DashboardFinanceiroConfig> | null): Das
       ...(parcial.metas || {}),
     },
     projetosRoi: Array.isArray(parcial.projetosRoi) ? parcial.projetosRoi : [],
+    formulasPersonalizadas: Array.isArray(parcial.formulasPersonalizadas) ? parcial.formulasPersonalizadas : [],
     updatedAt: parcial.updatedAt,
   };
 };
@@ -223,6 +235,33 @@ export const excluirProjetoRoiDashboard = async (
   });
 };
 
+export const salvarFormulaPersonalizadaDashboard = async (
+  configAtual: DashboardFinanceiroConfig,
+  formula: FormulaPersonalizadaItem,
+): Promise<DashboardFinanceiroConfig> => {
+  const existentes = Array.isArray(configAtual.formulasPersonalizadas)
+    ? [...configAtual.formulasPersonalizadas]
+    : [];
+  const idx = existentes.findIndex((f) => f.id === formula.id);
+  if (idx >= 0) existentes[idx] = formula;
+  else existentes.unshift(formula);
+  return salvarConfigDashboardFinanceiro({
+    ...configAtual,
+    formulasPersonalizadas: existentes,
+  });
+};
+
+export const excluirFormulaPersonalizadaDashboard = async (
+  configAtual: DashboardFinanceiroConfig,
+  formulaId: string,
+): Promise<DashboardFinanceiroConfig> => {
+  const filtradas = (configAtual.formulasPersonalizadas || []).filter((f) => f.id !== formulaId);
+  return salvarConfigDashboardFinanceiro({
+    ...configAtual,
+    formulasPersonalizadas: filtradas,
+  });
+};
+
 const enumerarCompetenciasIntervalo = (dataInicio?: string, dataFim?: string): Array<{ ano: number; mes: number }> => {
   const hoje = new Date();
   const ini = dataInicio && /^\d{4}-\d{2}/.test(dataInicio) ? dataInicio.slice(0, 7) : `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
@@ -265,6 +304,7 @@ export const carregarDadosBrutosDashboardFinanceiro = async (
     configRes,
     produtosRes,
     historicoRes,
+    configUnidadesRes,
     metasUnidadesRes,
     fatUnidadesRes,
     comissoesRes,
@@ -288,6 +328,7 @@ export const carregarDadosBrutosDashboardFinanceiro = async (
       timeoutMs: 6000,
     }),
     listarHistoricoEstoque(),
+    obterConfiguracaoUnidades(),
     obterMetasConfigUnidades(),
     Promise.all(competencias.map((c) => obterFaturamentoUnidadesMes(c.ano, c.mes).catch(() => null))),
     Promise.all(
@@ -342,6 +383,11 @@ export const carregarDadosBrutosDashboardFinanceiro = async (
 
   const estoqueHistorico =
     historicoRes.status === 'fulfilled' && Array.isArray(historicoRes.value) ? historicoRes.value : [];
+
+  const configUnidadesFaturamento =
+    configUnidadesRes.status === 'fulfilled' && configUnidadesRes.value && typeof configUnidadesRes.value === 'object'
+      ? configUnidadesRes.value
+      : {};
 
   const metasUnidadesConfig =
     metasUnidadesRes.status === 'fulfilled' && metasUnidadesRes.value && typeof metasUnidadesRes.value === 'object'
@@ -409,6 +455,7 @@ export const carregarDadosBrutosDashboardFinanceiro = async (
     faturamentosPlanos,
     faturamentosOngs,
     faturamentoUnidadesItens,
+    configUnidadesFaturamento,
     metasUnidadesConfig,
     regrasComissaoPorMes,
     amostrasPendentesLotesCount,
