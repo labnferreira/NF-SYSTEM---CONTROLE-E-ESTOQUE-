@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Eye,
   FileCheck,
+  FileSpreadsheet,
   FileText,
   Layers,
   Loader2,
@@ -22,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import FinanceiroTabsNav from '../../components/FinanceiroTabsNav';
+import ModalImportarPlanilhaDespesas from '../../components/ModalImportarPlanilhaDespesas';
 import SelectDigitavel from '../../components/SelectDigitavel';
 import {
   FinanceiroCatalogos,
@@ -352,6 +354,8 @@ export default function FinanceiroEntrada() {
   const [salvandoConfirmacao, setSalvandoConfirmacao] = useState(false);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
   const [modalPreviewExpandido, setModalPreviewExpandido] = useState(false);
+  const [planilhaParaImportar, setPlanilhaParaImportar] = useState<File | null>(null);
+  const [modalPlanilhaAberto, setModalPlanilhaAberto] = useState(false);
 
   // Estados para fluxo de conferência de Contas Pagas (pendentes de confirmação pelo usuário)
   const [searchParams, setSearchParams] = useSearchParams();
@@ -687,9 +691,25 @@ export default function FinanceiroEntrada() {
 
 
 
+  const isSpreadsheetFile = (file: File) => /\.(xlsx|xls|csv)$/i.test(String(file?.name || ''));
+
+  const abrirImportacaoPlanilha = (file: File) => {
+    setError(null);
+    setPlanilhaParaImportar(file);
+    setModalPlanilhaAberto(true);
+  };
+
   const onUploadFiles = (files: File[]) => {
     if (!files || files.length === 0) return;
     setError(null);
+
+    const planilhas = files.filter(isSpreadsheetFile);
+    const outrosArquivos = files.filter((f) => !isSpreadsheetFile(f));
+
+    if (planilhas.length > 0) {
+      abrirImportacaoPlanilha(planilhas[0]);
+      if (outrosArquivos.length === 0) return;
+    }
 
     const prev = fileQueueRef.current;
     // 1. Manter 100% dos arquivos já existentes (inclusive os salvos e em conferência)
@@ -698,7 +718,7 @@ export default function FinanceiroEntrada() {
       prev.map((it) => `${it.file.name}_${it.file.size}_${it.file.lastModified}`),
     );
 
-    const filesToAdd = files.filter(
+    const filesToAdd = outrosArquivos.filter(
       (file) => !existingSignatures.has(`${file.name}_${file.size}_${file.lastModified}`),
     );
 
@@ -2203,6 +2223,34 @@ export default function FinanceiroEntrada() {
                 }}
               />
             </label>
+
+            <label
+              className="flex items-center gap-3 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/50 p-4 text-left text-sm cursor-pointer transition-all hover:bg-emerald-50 hover:border-emerald-400"
+            >
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                <FileSpreadsheet className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <span className="font-semibold text-zinc-900 block">
+                  Importar planilha (.xlsx, .xls, .csv)
+                </span>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Anexe uma planilha para ler e cadastrar as despesas linha a linha
+                </p>
+              </div>
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    abrirImportacaoPlanilha(file);
+                  }
+                  e.target.value = '';
+                }}
+              />
+            </label>
           </div>
         </div>
       )}
@@ -2617,6 +2665,28 @@ export default function FinanceiroEntrada() {
           </div>
         </div>
       )}
+
+      <ModalImportarPlanilhaDespesas
+        open={modalPlanilhaAberto}
+        onOpenChange={(nextOpen) => {
+          setModalPlanilhaAberto(nextOpen);
+          if (!nextOpen) {
+            setPlanilhaParaImportar(null);
+          }
+        }}
+        file={planilhaParaImportar}
+        unidadesOptions={unidadesOptions}
+        catalogos={catalogos}
+        onImportSuccess={async ({ sucesso }) => {
+          setSuccess(`${sucesso} despesa(s) importada(s) da planilha com sucesso!`);
+          try {
+            const catalogosAtualizados = await financeiroListarCatalogos();
+            if (catalogosAtualizados) {
+              setCatalogos(catalogosAtualizados);
+            }
+          } catch {}
+        }}
+      />
     </div>
   );
 }

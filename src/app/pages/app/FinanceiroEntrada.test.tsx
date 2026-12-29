@@ -1,12 +1,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as XLSX from 'xlsx';
 import FinanceiroEntrada from './FinanceiroEntrada';
 import {
   financeiroIngestArquivo,
   financeiroCriarDespesa,
   financeiroCriarRegraImportacao,
   financeiroListarCatalogos,
+  financeiroListarDespesas,
   financeiroListarRegrasImportacao,
 } from '../../utils/financeiroApi';
 import { listarUnidades } from '../../utils/unidadesApi';
@@ -18,6 +20,7 @@ import {
 
 vi.mock('../../utils/financeiroApi', () => ({
   financeiroListarCatalogos: vi.fn(),
+  financeiroListarDespesas: vi.fn(),
   financeiroListarRegrasImportacao: vi.fn(),
   financeiroCriarDespesa: vi.fn(),
   financeiroCriarRegraImportacao: vi.fn(),
@@ -895,6 +898,108 @@ describe('FinanceiroEntrada', () => {
         }),
       );
     });
+  });
+
+  it('permite anexar uma planilha .xlsx, selecionar linhas e cadastrar linha a linha', async () => {
+    vi.mocked(financeiroListarDespesas).mockResolvedValue([]);
+
+    const aoa = [
+      [
+        'Data de transação',
+        'Custo',
+        'Fonte financeira',
+        'Unidade',
+        'Tipo',
+        'Palavra Chave',
+        'Parcela',
+        'Valor',
+        'Competência',
+        'Vencimento',
+        'Data de pagamento',
+        'Forma de pagamento',
+      ],
+      [
+        '11/09/2026',
+        'Variável',
+        'Sicredi',
+        'Matriz',
+        'Material de laboratório',
+        'JK Artes Gráficas - Pastas de Exames 1 de 10',
+        '1 de 10',
+        674,
+        '09/2026',
+        '10/10/2026',
+        '13/10/2026',
+        'Inter PJ Card',
+      ],
+      [
+        '11/09/2026',
+        'Variável',
+        'Sicredi',
+        'Matriz',
+        'Material de laboratório',
+        'JK Artes Gráficas - Pastas de Exames 3 de 10',
+        '3 de 10',
+        674,
+        '09/2026',
+        '10/12/2026',
+        '',
+        'Inter PJ Card',
+      ],
+    ];
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    XLSX.utils.book_append_sheet(wb, ws, 'Planilha1');
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+    const spreadsheetFile = new File([buffer], 'fatura-inter.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <FinanceiroEntrada />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(financeiroListarCatalogos).toHaveBeenCalled();
+    });
+
+    const inputs = container.querySelectorAll('input[type="file"]');
+    expect(inputs.length).toBeGreaterThanOrEqual(2);
+    const planilhaInput = inputs[1] as HTMLInputElement;
+
+    fireEvent.change(planilhaInput, { target: { files: [spreadsheetFile] } });
+
+    expect(await screen.findByText(/Importar Despesas da Planilha/i)).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('JK Artes Gráficas - Pastas de Exames 1 de 10')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('JK Artes Gráficas - Pastas de Exames 3 de 10')).toBeInTheDocument();
+
+    // Desmarca a 1ª linha (L.2) para cadastrar apenas a 2ª linha marcada (L.3)
+    const checkboxLinha1 = screen.getByLabelText('Selecionar linha 2');
+    fireEvent.click(checkboxLinha1);
+
+    const btnCadastrar = await screen.findByRole('button', { name: /Cadastrar 1 despesa\(s\) marcada\(s\)/i });
+    fireEvent.click(btnCadastrar);
+
+    await waitFor(() => {
+      expect(financeiroCriarDespesa).toHaveBeenCalledTimes(1);
+      expect(financeiroCriarDespesa).toHaveBeenCalledWith({
+        data_transacao: '2026-09-11',
+        custo: 'Variável',
+        fonte_financeira: 'Sicredi',
+        unidade: 'Matriz',
+        tipo: 'Material de laboratório',
+        descricao: 'JK Artes Gráficas - Pastas de Exames 3 de 10',
+        valor: 674,
+        competencia: '2026-09-01',
+        vencimento: '2026-12-10',
+        data_pagamento: null,
+        forma_pagamento: 'Inter PJ Card',
+      });
+    });
+
+    expect(await screen.findByText(/1 despesa\(s\) cadastrada\(s\) com sucesso\./i)).toBeInTheDocument();
   });
 });
 

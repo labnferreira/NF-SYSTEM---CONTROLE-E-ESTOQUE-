@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
-import * as path from 'node:path';
+import * as XLSX from 'xlsx';
 import {
+  formatarCompetenciaExcel,
   formatarDataExcel,
+  formatarDataOpcionalExcel,
   parsearMoedaExcel,
   processarPlanilhaDespesas,
   filtrarDespesasImportacao,
@@ -121,5 +123,99 @@ describe('planilhaDespesasParser', () => {
       tipos: ['ENERGIA'],
     });
     expect(porTipos.map((d) => d.idTemporario)).toEqual(['3']);
+  });
+
+  it('processa planilha tabular completa com todas as 12 colunas (ex.: fatura de cartão)', () => {
+    expect(parsearMoedaExcel('R$ 1,069.00')).toBe(1069);
+    expect(parsearMoedaExcel('1069.00')).toBe(1069);
+    expect(formatarDataOpcionalExcel('')).toBe('');
+    expect(formatarCompetenciaExcel('03/2025', '2025-03-13')).toBe('2025-03');
+
+    const aoa = [
+      ['Relatório - Fatura Cartão Inter PJ Janeiro à Dezembro de 2026'],
+      [
+        'Data de transação',
+        'Custo',
+        'Fonte financeira',
+        'Unidade',
+        'Tipo',
+        'Palavra Chave',
+        'Parcela',
+        'Valor',
+        'Competência',
+        'Vencimento',
+        'Data de pagamento',
+        'Forma de pagamento',
+      ],
+      [
+        45729, // 2025-03-13
+        'Fixo ',
+        'Sicredi',
+        'Matriz',
+        'Equip. eletrônicos',
+        'ARMAZEM PARAÍBA - Eletrodomêstico 10 de 10',
+        '10 de 10',
+        35.24,
+        45717, // 2025-03-01
+        46032, // 2026-01-10
+        46034, // 2026-01-12
+        'Inter PJ Card',
+      ],
+      [
+        46276, // 2026-09-11
+        'Variável',
+        'Sicredi',
+        'Matriz',
+        'Material de laboratório',
+        'JK Artes Gráficas - Pastas de Exames',
+        '3 de 10',
+        674,
+        '09/2026',
+        46366, // 2026-12-10
+        '', // ainda sem data de pagamento
+        'Inter PJ Card',
+      ],
+    ];
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    XLSX.utils.book_append_sheet(wb, ws, 'Planilha1');
+    const buffer = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+    const resultado = processarPlanilhaDespesas(buffer);
+
+    expect(resultado.formatoDetectado).toBe('tabela_padrao');
+    expect(resultado.todasDespesas).toHaveLength(2);
+    expect(resultado.unidadesDisponiveis).toEqual(['Matriz']);
+
+    expect(resultado.todasDespesas[0]).toMatchObject({
+      linhaPlanilha: 3,
+      data_transacao: '2025-03-13',
+      custo: 'Fixo',
+      fonte_financeira: 'Sicredi',
+      unidade: 'Matriz',
+      tipo: 'Equip. eletrônicos',
+      descricao: 'ARMAZEM PARAÍBA - Eletrodomêstico 10 de 10',
+      valor: 35.24,
+      competencia: '2025-03',
+      vencimento: '2026-01-10',
+      data_pagamento: '2026-01-12',
+      forma_pagamento: 'Inter PJ Card',
+    });
+
+    expect(resultado.todasDespesas[1]).toMatchObject({
+      linhaPlanilha: 4,
+      data_transacao: '2026-09-11',
+      custo: 'Variável',
+      fonte_financeira: 'Sicredi',
+      unidade: 'Matriz',
+      tipo: 'Material de laboratório',
+      descricao: 'JK Artes Gráficas - Pastas de Exames (3 de 10)',
+      valor: 674,
+      competencia: '2026-09',
+      vencimento: '2026-12-10',
+      data_pagamento: '',
+      forma_pagamento: 'Inter PJ Card',
+    });
   });
 });
