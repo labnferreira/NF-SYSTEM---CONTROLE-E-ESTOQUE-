@@ -58,9 +58,12 @@ vi.mock('react-router', async () => {
   };
 });
 
-vi.mock('../../utils/cotacaoPdfBiblioteca', () => ({
-  COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT: 'cotacao-pdf-biblioteca-updated',
-  listarCotacaoPdfBiblioteca: vi.fn(() => mockItensBiblioteca),
+vi.mock('../../utils/cotacaoPdfBiblioteca', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../utils/cotacaoPdfBiblioteca')>();
+  return {
+    ...actual,
+    COTACAO_PDF_BIBLIOTECA_UPDATED_EVENT: 'cotacao-pdf-biblioteca-updated',
+    listarCotacaoPdfBiblioteca: vi.fn(() => mockItensBiblioteca),
   sincronizarCotacaoPdfBibliotecaApi: vi.fn(async () => mockItensBiblioteca),
   cadastrarCotacaoPdfBiblioteca: vi.fn(),
   removerCotacaoPdfBiblioteca: vi.fn(() => []),
@@ -91,11 +94,12 @@ vi.mock('../../utils/cotacaoPdfBiblioteca', () => ({
       totalItensPendentes: pendentes.length,
     };
   }),
-  atualizarCotacaoPdfBiblioteca: vi.fn((id, updater) => {
-    const item = mockItensBiblioteca.find((i) => i.id === id) || mockItensBiblioteca[0];
-    return updater(item);
-  }),
-}));
+    atualizarCotacaoPdfBiblioteca: vi.fn((id, updater) => {
+      const item = mockItensBiblioteca.find((i) => i.id === id) || mockItensBiblioteca[0];
+      return updater(item);
+    }),
+  };
+});
 
 vi.mock('../../utils/estoqueConfiguracoesApi', () => ({
   listarConfiguracoesEstoque: vi.fn(async () => ({

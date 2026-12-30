@@ -21,52 +21,33 @@ export default function CotacaoTabsNav({ value }: CotacaoTabsNavProps) {
 
   const flowItems: Array<{
     value: 'lista' | 'biblioteca' | 'final';
-    step: string;
     label: string;
     badgeDesc?: string;
   }> = [
-    { value: 'lista', step: '1', label: 'Cotação' },
-    { value: 'biblioteca', step: '2', label: 'Pré-visualização' },
-    { value: 'final', step: '3', label: 'Pedidos' },
+    { value: 'lista', label: 'Cotação' },
+    { value: 'biblioteca', label: 'Pré-visualização' },
+    { value: 'final', label: 'Pedidos' },
   ];
 
   return (
     <div className="flex w-full flex-col gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-2.5 shadow-xs lg:flex-row lg:items-center lg:justify-between">
-      {/* Fluxo Sequencial 1, 2, 3 */}
+      {/* Navegação principal */}
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-        {flowItems.map((item, index) => {
+        {flowItems.map((item) => {
           const active = activePrimaryValue === item.value;
           return (
-            <div key={item.value} className="flex items-center">
-              <button
-                type="button"
-                onClick={() => navigate(tabPathMap[item.value])}
-                className={`group relative flex items-center gap-2.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-all duration-200 cursor-pointer ${
-                  active
-                    ? 'bg-[#3558C8] text-white shadow-md shadow-[#3558C8]/25 ring-1 ring-[#3558C8]'
-                    : 'bg-[#F8FAFC] text-slate-700 hover:bg-[#EEF2FF] hover:text-[#3558C8] border border-slate-200/80'
-                }`}
-              >
-                <span
-                  className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold transition ${
-                    active
-                      ? 'bg-white text-[#3558C8]'
-                      : 'bg-slate-200 text-slate-600 group-hover:bg-[#C7D2FE] group-hover:text-[#3558C8]'
-                  }`}
-                >
-                  {item.step}
-                </span>
-                <span>{item.label}</span>
-              </button>
-
-              {index < flowItems.length - 1 && (
-                <div className="hidden sm:flex items-center px-1 text-slate-300">
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M9 5l7 7-7 7" />
-                  </svg>
-                </div>
-              )}
-            </div>
+            <button
+              key={item.value}
+              type="button"
+              onClick={() => navigate(tabPathMap[item.value])}
+              className={`group relative flex items-center rounded-xl px-3.5 py-2 text-sm font-semibold transition-all duration-200 cursor-pointer ${
+                active
+                  ? 'bg-[#3558C8] text-white shadow-md shadow-[#3558C8]/25 ring-1 ring-[#3558C8]'
+                  : 'bg-[#F8FAFC] text-slate-700 hover:bg-[#EEF2FF] hover:text-[#3558C8] border border-slate-200/80'
+              }`}
+            >
+              <span>{item.label}</span>
+            </button>
           );
         })}
       </div>

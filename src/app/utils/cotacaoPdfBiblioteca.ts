@@ -87,6 +87,19 @@ export const listarCotacaoPdfBiblioteca = (): CotacaoPdfBibliotecaItem[] => {
   }
 };
 
+/**
+ * Indica se a cotação ainda está pendente na tela de Pré-visualização
+ * (sem pedido realizado, recebido ou cotação final vinculada).
+ */
+export const isCotacaoEmPreVisualizacao = (item: CotacaoPdfBibliotecaItem): boolean =>
+  !item.cotacaoFinalVinculada && (item.status || 'pendente') === 'pendente';
+
+/**
+ * Lista apenas as cotações atualmente pendentes na tela de Pré-visualização.
+ */
+export const listarCotacoesEmPreVisualizacao = (): CotacaoPdfBibliotecaItem[] =>
+  listarCotacaoPdfBiblioteca().filter(isCotacaoEmPreVisualizacao);
+
 export const salvarCotacaoPdfBiblioteca = (
   items: CotacaoPdfBibliotecaItem[],
   options?: { syncRemoto?: boolean },

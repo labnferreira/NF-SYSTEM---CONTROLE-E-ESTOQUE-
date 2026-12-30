@@ -32,6 +32,7 @@ import {
   cadastrarCotacaoPdfBiblioteca,
   confirmarPedidoComDivisaoDeItensBiblioteca,
   confirmarPedidoRealizadoBiblioteca,
+  isCotacaoEmPreVisualizacao,
   listarCotacaoPdfBiblioteca,
   removerCotacaoPdfBiblioteca,
   sincronizarCotacaoPdfBibliotecaApi,
@@ -114,9 +115,7 @@ export default function CotacaoBibliotecaPdfs() {
   const [tentouSalvarSemJustificativa, setTentouSalvarSemJustificativa] = useState(false);
   const [salvandoPedidoComItens, setSalvandoPedidoComItens] = useState(false);
 
-  const pdfsVisiveis = pdfs.filter(
-    (pdf) => !pdf.cotacaoFinalVinculada && (pdf.status || 'pendente') === 'pendente',
-  );
+  const pdfsVisiveis = pdfs.filter(isCotacaoEmPreVisualizacao);
 
   const totalPendentes = pdfsVisiveis.length;
   const totalHistoricoPedidos = pdfs.filter(

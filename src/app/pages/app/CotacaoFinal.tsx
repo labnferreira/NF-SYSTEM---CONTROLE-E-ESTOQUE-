@@ -30,7 +30,13 @@ import {
   salvarOuAtualizarCotacaoFinalPdf,
 } from '../../utils/cotacaoFinalPdfs';
 import { listarCotacaoFornecedores, type CotacaoFornecedor } from '../../utils/cotacaoFornecedoresApi';
-import { cadastrarCotacaoPdfBiblioteca, listarCotacaoPdfBiblioteca, vincularCotacaoFinalNaBiblioteca } from '../../utils/cotacaoPdfBiblioteca';
+import {
+  cadastrarCotacaoPdfBiblioteca,
+  isCotacaoEmPreVisualizacao,
+  listarCotacoesEmPreVisualizacao,
+  sincronizarCotacaoPdfBibliotecaApi,
+  vincularCotacaoFinalNaBiblioteca,
+} from '../../utils/cotacaoPdfBiblioteca';
 import { criarOuAtualizarPedidoRecebimentoPendente } from '../../utils/estoquePedidosPendentes';
 import type { EstoqueGrupoResumo } from '../../utils/estoqueGrupos';
 import { normalizarTexto } from '../../utils/textos';
@@ -805,20 +811,35 @@ export default function CotacaoFinal() {
   const itensPedidoSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    let ativo = true;
+    setCotacoesDisponiveis(listarCotacoesEmPreVisualizacao());
+
     (async () => {
       try {
         setCarregandoFornecedores(true);
-        const fornecedores = await listarCotacaoFornecedores();
+        const [fornecedores, cotacoesSincronizadas] = await Promise.all([
+          listarCotacaoFornecedores(),
+          sincronizarCotacaoPdfBibliotecaApi(),
+        ]);
+        if (!ativo) return;
         const lista = Array.isArray(fornecedores?.fornecedores) ? fornecedores.fornecedores : [];
         setFornecedoresDisponiveis(lista);
-        const cotacoes = await listarCotacaoPdfBiblioteca();
-        setCotacoesDisponiveis(Array.isArray(cotacoes) ? cotacoes : []);
+        setCotacoesDisponiveis(
+          (Array.isArray(cotacoesSincronizadas) ? cotacoesSincronizadas : []).filter(isCotacaoEmPreVisualizacao),
+        );
       } catch (e) {
+        if (!ativo) return;
         setErro(e instanceof Error ? e.message : 'Não foi possível carregar os dados do formulário.');
       } finally {
-        setCarregandoFornecedores(false);
+        if (ativo) {
+          setCarregandoFornecedores(false);
+        }
       }
     })();
+
+    return () => {
+      ativo = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1562,7 +1583,7 @@ export default function CotacaoFinal() {
           updatedAt: new Date().toISOString(),
         };
         const [novaCotacao] = await cadastrarCotacaoPdfBiblioteca([subgrupoComplementar]);
-        setCotacoesDisponiveis(listarCotacaoPdfBiblioteca());
+        setCotacoesDisponiveis(listarCotacoesEmPreVisualizacao());
         cotacaoComplementarCriada = novaCotacao
           ? {
               nome: String(novaCotacao.nome || subgrupoComplementar.nome),
@@ -2060,7 +2081,8 @@ export default function CotacaoFinal() {
         <div className="px-6 py-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-4">
             <button
-              onClick={() => navigate('/cotacao/pdfs')}
+              type="button"
+              onClick={() => navigate('/app')}
               className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-700 transition cursor-pointer"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

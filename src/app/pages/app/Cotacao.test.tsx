@@ -388,6 +388,15 @@ describe('Cotacao', () => {
     // O grupo Luvas não deve mais estar na listagem
     expect(screen.queryByText('Luvas')).not.toBeInTheDocument();
   });
+
+  it('navega para /app ao clicar em Voltar no cabeçalho da tela 1 de Cotação', async () => {
+    renderPage();
+
+    expect(await screen.findByText('Luvas')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Voltar/i }));
+    expect(navigateMock).toHaveBeenCalledWith('/app');
+  });
 });
 
 

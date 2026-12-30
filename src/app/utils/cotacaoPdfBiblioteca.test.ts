@@ -6,8 +6,10 @@ import {
   cadastrarCotacaoPdfBiblioteca,
   confirmarPedidoComDivisaoDeItensBiblioteca,
   confirmarPedidoRealizadoBiblioteca,
+  isCotacaoEmPreVisualizacao,
   limparVinculosCotacaoFinalBiblioteca,
   listarCotacaoPdfBiblioteca,
+  listarCotacoesEmPreVisualizacao,
   marcarPedidoRecebidoBiblioteca,
   vincularCotacaoFinalNaBiblioteca,
 } from './cotacaoPdfBiblioteca';
@@ -416,6 +418,57 @@ describe('vincularCotacaoFinalNaBiblioteca', () => {
       atualizarStatusCotacaoPdfBiblioteca(preview.id, 'pedido_recebido');
       itens = listarCotacaoPdfBiblioteca();
       expect(itens[0].status).toBe('pedido_recebido');
+    });
+  });
+
+  describe('listarCotacoesEmPreVisualizacao', () => {
+    it('retorna apenas cotacoes pendentes na pre-visualizacao, excluindo realizadas, recebidas e vinculadas', async () => {
+      const subPendente: CotacaoSubgrupo = {
+        ...criarSubgrupo(),
+        id: 'sub-pendente',
+        nome: 'Cotação Pendente',
+      };
+      const subRealizado: CotacaoSubgrupo = {
+        ...criarSubgrupo(),
+        id: 'sub-realizado',
+        nome: 'Pedido Realizado',
+      };
+      const subRecebido: CotacaoSubgrupo = {
+        ...criarSubgrupo(),
+        id: 'sub-recebido',
+        nome: 'Pedido Recebido',
+      };
+      const subVinculado: CotacaoSubgrupo = {
+        ...criarSubgrupo(),
+        id: 'sub-vinculado',
+        nome: 'Pedido Finalizado Vinculado',
+      };
+
+      const criadas = await cadastrarCotacaoPdfBiblioteca(
+        [subPendente, subRealizado, subRecebido, subVinculado],
+        { reservarNumeros: async () => ['001', '002', '003', '004'] },
+      );
+
+      const [cotaPendente, cotaRealizada, cotaRecebida, cotaVinculada] = criadas;
+
+      confirmarPedidoRealizadoBiblioteca(cotaRealizada.id);
+      atualizarStatusCotacaoPdfBiblioteca(cotaRecebida.id, 'pedido_recebido');
+      vincularCotacaoFinalNaBiblioteca(cotaVinculada.id, {
+        finalPdfId: 'final-1',
+        nome: 'Pedido Final 1',
+        pdfNomeArquivo: 'final.pdf',
+        pdfDataUrl: 'data:application/pdf;base64,abc',
+        createdAt: new Date().toISOString(),
+        valorTotal: '100,00',
+        status: 'finalizada',
+      });
+
+      const apenasPreVisualizacao = listarCotacoesEmPreVisualizacao();
+      expect(apenasPreVisualizacao.map((c) => c.id)).toEqual([cotaPendente.id]);
+      expect(isCotacaoEmPreVisualizacao(cotaPendente)).toBe(true);
+      expect(isCotacaoEmPreVisualizacao(listarCotacaoPdfBiblioteca().find((c) => c.id === cotaRealizada.id)!)).toBe(false);
+      expect(isCotacaoEmPreVisualizacao(listarCotacaoPdfBiblioteca().find((c) => c.id === cotaRecebida.id)!)).toBe(false);
+      expect(isCotacaoEmPreVisualizacao(listarCotacaoPdfBiblioteca().find((c) => c.id === cotaVinculada.id)!)).toBe(false);
     });
   });
 });
