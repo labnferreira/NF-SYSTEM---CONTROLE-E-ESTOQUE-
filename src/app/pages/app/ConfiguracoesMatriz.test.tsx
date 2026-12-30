@@ -56,6 +56,7 @@ vi.mock('../../utils/accessControl', () => ({
 
 describe('ConfiguracoesMatriz', () => {
   beforeEach(() => {
+    localStorage.clear();
     buscarMinhaMatrizConfiguracaoMock.mockReset();
     salvarMinhaMatrizConfiguracaoMock.mockReset();
     atualizarMinhaSenhaMock.mockReset();
@@ -293,5 +294,53 @@ describe('ConfiguracoesMatriz', () => {
 
     expect(screen.getByText('Permissões da Classificação Organizacional')).toBeInTheDocument();
     expect(screen.getByText('Coleta')).toBeInTheDocument();
+  });
+
+  it('permite marcar e salvar a opção Unicamente de uma unidade no modal de Permissões da Classificação Organizacional', async () => {
+    getSessionMock.mockReturnValue({ role: 'gestor', nome: 'Angelica' });
+    buscarMinhaMatrizConfiguracaoMock.mockResolvedValue({
+      nome: 'Laboratório NF',
+      cidade: 'Patos',
+      cnpj: '00.000.000/0001-00',
+      gestorNome: 'Rafael',
+      organizationalLevels: ['Técnico de Lab / Aux. Laboratório'],
+    });
+    salvarMinhaMatrizConfiguracaoMock.mockImplementation(async (payload) => ({
+      ...payload,
+      id: '1',
+      slug: 'lab-nf',
+      codigo: '8188',
+      gestorEmail: 'gestor@lab.com',
+    }));
+
+    render(<ConfiguracoesMatriz />);
+
+    await screen.findByDisplayValue('Laboratório NF');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Permissões' }));
+
+    expect(screen.getByText('Permissões da Classificação Organizacional')).toBeInTheDocument();
+    const toggleUnitOnly = screen.getByLabelText('Unicamente de uma unidade') as HTMLInputElement;
+    expect(toggleUnitOnly.checked).toBe(false);
+    expect(screen.getByText('Matriz ou unidade')).toBeInTheDocument();
+
+    fireEvent.click(toggleUnitOnly);
+    expect(toggleUnitOnly.checked).toBe(true);
+    expect(screen.getByText('Unidade obrigatória')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar Classificação e Permissões' }));
+
+    await waitFor(() => {
+      expect(salvarMinhaMatrizConfiguracaoMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationalLevels: ['Técnico de Lab / Aux. Laboratório'],
+          organizationalLevelRules: {
+            'técnico de lab / aux. laboratório': { unitOnly: true },
+          },
+        }),
+      );
+    });
+
+    expect(await screen.findByText('Unicamente de uma unidade')).toBeInTheDocument();
   });
 });

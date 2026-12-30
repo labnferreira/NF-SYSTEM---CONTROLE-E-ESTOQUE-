@@ -48,10 +48,31 @@ describe('EstoqueCentral - Entrada de produtos com localStorage cheio (QuotaExce
           },
         };
       }
-      if (path === '/produtos/lote' && init?.method === 'POST') {
+      if (path === '/produtos/movimentar' && init?.method === 'POST') {
         const parsed = init.body ? JSON.parse(String(init.body)) : {};
-        produtosNoServidor = Array.isArray(parsed.produtos) ? parsed.produtos : produtosNoServidor;
-        return { data: { ok: true } };
+        const movimentos = Array.isArray(parsed.movimentos) ? parsed.movimentos : [];
+        const resultados = movimentos.map((m: any) => {
+          const existenteIdx = produtosNoServidor.findIndex((p) => p.id === m.id);
+          const saldoAnterior = existenteIdx >= 0 ? Number(produtosNoServidor[existenteIdx].qtdDisponivel || 0) : 0;
+          const saldoAtual = Number((saldoAnterior + Number(m.quantidade || 0)).toFixed(4));
+          const atualizado = {
+            ...(existenteIdx >= 0 ? produtosNoServidor[existenteIdx] : {}),
+            ...(m.produtoPatch || {}),
+            id: m.id,
+            qtdDisponivel: saldoAtual,
+          };
+          if (existenteIdx >= 0) produtosNoServidor[existenteIdx] = atualizado;
+          else produtosNoServidor.push(atualizado);
+          return {
+            id: m.id,
+            saldoAnterior,
+            saldoAtual,
+            saldoConfirmado: saldoAtual,
+            verificado: true,
+            produto: atualizado,
+          };
+        });
+        return { data: { ok: true, verificado: true, resultados } };
       }
       if (path === '/estoque-configuracoes') {
         return {
@@ -152,20 +173,23 @@ describe('EstoqueCentral - Entrada de produtos com localStorage cheio (QuotaExce
     const btnConcluir = await screen.findByRole('button', { name: /Concluir Entrada no Estoque/i });
     fireEvent.click(btnConcluir);
 
-    // Deve persistir no backend (/produtos/lote) sem falhar por cota do localStorage
+    // Deve persistir no backend via endpoint atômico (/produtos/movimentar) sem falhar por cota do localStorage
     await waitFor(
       () => {
-        const loteCall = vi
+        const movCall = vi
           .mocked(supabaseResilience.fetchSupabaseJson)
-          .mock.calls.find(([path, init]) => path === '/produtos/lote' && init?.method === 'POST');
-        expect(loteCall).toBeDefined();
-        const payload = JSON.parse(String(loteCall?.[1]?.body || '{}'));
-        expect(payload.produtos).toEqual(
+          .mock.calls.find(([path, init]) => path === '/produtos/movimentar' && init?.method === 'POST');
+        expect(movCall).toBeDefined();
+        const payload = JSON.parse(String(movCall?.[1]?.body || '{}'));
+        expect(payload.operacao).toBe('entrada');
+        expect(payload.movimentos).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
-              codigo: 'LUV-001',
-              nome: 'Luva Nitrílica M',
-              qtdDisponivel: 2,
+              quantidade: 2,
+              produtoPatch: expect.objectContaining({
+                codigo: 'LUV-001',
+                nome: 'Luva Nitrílica M',
+              }),
             }),
           ]),
         );
@@ -173,10 +197,11 @@ describe('EstoqueCentral - Entrada de produtos com localStorage cheio (QuotaExce
       { timeout: 5000 },
     );
 
-    // Tela de confirmação aparece e nenhum alert de erro é disparado
+    // Tela de confirmação aparece com saldos reafirmados e nenhum alert de erro é disparado
     expect(await screen.findByText(/Itens incluídos nesta entrada \(1\)/i, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByText(/Quantidades reafirmadas no estoque/i)).toBeInTheDocument();
     expect(alertSpy).not.toHaveBeenCalled();
 
     setItemSpy.mockRestore();
-  });
+  }, 15000);
 });

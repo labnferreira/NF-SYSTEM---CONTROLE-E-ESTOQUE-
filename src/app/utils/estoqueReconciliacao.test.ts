@@ -128,4 +128,67 @@ describe('estoqueReconciliacao', () => {
     const mapa = mapearDivergenciasPorEvento([entrada], produtosEstoque);
     expect(mapa.get('ev-batch-1')).toBe(1);
   });
+
+  it('não marca entrada antiga como divergente quando o item saiu e foi excluído/zerado ou alterado em dias seguintes', () => {
+    const entradaAntiga: EstoqueHistoricoEvento = {
+      id: 'ev-antiga-1',
+      type: 'estoque_entrada_registrada',
+      at: '2026-12-20T10:00:00.000Z',
+      itens: [
+        { id: 'item-antigo-1', codigo: 'ANT-1', nome: 'ANTI A', quantidade: 2, unidade: 'UN', lote: '00' },
+        { id: 'item-antigo-2', codigo: 'ANT-2', nome: 'ANTI B', quantidade: 2, unidade: 'UN', lote: '00' },
+      ],
+    };
+    const saidaDiaSeguinte: EstoqueHistoricoEvento = {
+      id: 'ev-seg-1',
+      type: 'estoque_movimentacao_registrada',
+      movimento: 'saida',
+      at: '2026-12-22T14:00:00.000Z',
+      itens: [
+        { codigo: 'ANT-1', nome: 'ANTI A', quantidade: 2, unidade: 'UN', lote: '00', quantidadeAnterior: 2, quantidadeAtual: 0 },
+      ],
+    };
+    const exclusaoDiaSeguinte: EstoqueHistoricoEvento = {
+      id: 'ev-excl-1',
+      type: 'estoque_produto_excluido',
+      at: '2026-12-23T09:00:00.000Z',
+      produtoId: 'item-antigo-2',
+      itens: [
+        { id: 'item-antigo-2', codigo: 'ANT-2', nome: 'ANTI B', quantidade: 0, unidade: 'UN', lote: '00' },
+      ],
+    };
+
+    const eventos = [entradaAntiga, saidaDiaSeguinte, exclusaoDiaSeguinte];
+    // Nenhum dos dois itens existe mais no estoque atual (foram zerados/excluídos nos dias seguintes)
+    const estoqueAtualVazio: typeof produtosEstoque = [];
+
+    const diag = diagnosticarItensEventoHistorico(entradaAntiga, estoqueAtualVazio, eventos);
+    expect(diag[0].status).toBe('ok');
+    expect(diag[1].status).toBe('ok');
+    expect(contarDivergenciasEventoHistorico(entradaAntiga, estoqueAtualVazio, eventos)).toBe(0);
+    expect(mapearDivergenciasPorEvento(eventos, estoqueAtualVazio).get('ev-antiga-1')).toBeUndefined();
+  });
+
+  it('não marca saída antiga como divergente quando houve nova entrada ou inventário nos dias seguintes', () => {
+    const estoqueAtual = [
+      { id: 'p-1', codigo: 'LUV-1', nome: 'Luvas M', qtdDisponivel: 15, unidade: 'CX', lote: 'L1' },
+    ];
+    const saidaAntiga: EstoqueHistoricoEvento = {
+      id: 'ev-saida-antiga',
+      type: 'estoque_movimentacao_registrada',
+      movimento: 'saida',
+      at: '2026-12-20T12:00:00.000Z',
+      itens: [{ id: 'p-1', codigo: 'LUV-1', nome: 'Luvas M', quantidade: 5, unidade: 'CX', lote: 'L1', quantidadeAnterior: 15, quantidadeAtual: 10 }],
+    };
+    const entradaPosterior: EstoqueHistoricoEvento = {
+      id: 'ev-entrada-posterior',
+      type: 'estoque_entrada_registrada',
+      at: '2026-12-22T08:00:00.000Z',
+      itens: [{ id: 'p-1', codigo: 'LUV-1', nome: 'Luvas M', quantidade: 5, unidade: 'CX', lote: 'L1' }],
+    };
+
+    const eventos = [saidaAntiga, entradaPosterior];
+    expect(diagnosticarItensEventoHistorico(saidaAntiga, estoqueAtual, eventos)[0].status).toBe('ok');
+    expect(mapearDivergenciasPorEvento(eventos, estoqueAtual).get('ev-saida-antiga')).toBeUndefined();
+  });
 });

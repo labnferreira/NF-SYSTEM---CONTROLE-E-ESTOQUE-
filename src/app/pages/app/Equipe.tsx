@@ -23,6 +23,11 @@ import {
   getUserPermissionsOverride,
   normalizeFullPermissionsMap,
   saveUserPermissionsOverride,
+  type OrganizationalLevelRulesMap,
+  normalizeOrganizationalLevelRules,
+  getOrganizationalLevelRulesMap,
+  setOrganizationalLevelRulesMap,
+  isOrganizationalLevelUnitOnly,
 } from '../../utils/organizationalLevels';
 import { normalizarEmail, validarEmail } from '../../utils/usuarioCadastro';
 
@@ -97,30 +102,18 @@ const normalizarDireitos = (value: unknown): DireitosPorModulo => {
   return result;
 };
 
-const nivelExigeUnidade = (nivel: string) => {
-  const value = String(nivel || '').toLowerCase();
-  return (
-    value.includes('técnico de análises clínicas') ||
-    value.includes('aux. de laboratório') ||
-    value.includes('técnico de unidade') ||
-    value.includes('aux. laboratório')
-  );
-};
+const nivelExigeUnidade = (nivel: string, levelRules?: OrganizationalLevelRulesMap) =>
+  isOrganizationalLevelUnitOnly(nivel, levelRules);
 
-const rolePorNivel = (nivel: string) => {
+const rolePorNivel = (nivel: string, levelRules?: OrganizationalLevelRulesMap) => {
+  if (isOrganizationalLevelUnitOnly(nivel, levelRules)) {
+    return 'unidade';
+  }
   const value = String(nivel || '').toLowerCase();
   if (value.includes('direção') || value.includes('sócios') || value.includes('gerente geral')) return 'gestor';
   if (value.includes('supervisor de vendas') || value.includes('supervisor vendas')) return 'gestor';
   if (value.includes('recepcionista')) return 'recepcao';
   if (value.includes('tesoureiro')) return 'auditoria';
-  if (
-    value.includes('técnico de unidade') ||
-    value.includes('aux. laboratório') ||
-    value.includes('técnico de análises clínicas') ||
-    value.includes('aux. de laboratório')
-  ) {
-    return 'unidade';
-  }
   if (value.includes('técnico') || value.includes('analista') || value.includes('qualidade')) return 'tecnico';
   return 'unidade';
 };
@@ -169,7 +162,8 @@ const montarDireitosAutomaticosPorNivel = (nivel: string): DireitosPorModulo => 
     value.includes('técnico de análises clínicas') ||
     value.includes('aux. de laboratório') ||
     value.includes('técnico de unidade') ||
-    value.includes('aux. laboratório')
+    value.includes('aux. laboratório') ||
+    value.includes('técnico de lab')
   ) {
     aplicar(['exames', 'laudos', 'amostras', 'coleta', 'triagem-coletas'], CRUD_EDICAO);
     aplicar(['estoque', 'equipamentos', 'solicitacoes'], CRUD_LEITURA);
@@ -228,6 +222,7 @@ export default function Equipe() {
   const [loading, setLoading] = useState(true);
   const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
   const [niveisOrganizacionais, setNiveisOrganizacionais] = useState<string[]>(DEFAULT_ORGANIZATIONAL_LEVELS.slice());
+  const [levelRules, setLevelRules] = useState<OrganizationalLevelRulesMap>(() => getOrganizationalLevelRulesMap());
   const [usuarios, setUsuarios] = useState<EquipeUsuarioResumo[]>([]);
   const [usuariosErro, setUsuariosErro] = useState<string | null>(null);
   const [usuariosLoading, setUsuariosLoading] = useState(true);
@@ -375,10 +370,24 @@ export default function Equipe() {
         const matriz = await buscarMinhaMatrizConfiguracao();
         const niveis = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
         if (niveis.length) setNiveisOrganizacionais(niveis);
+        const serverRules = normalizeOrganizationalLevelRules((matriz as any)?.organizationalLevelRules);
+        if (Object.keys(serverRules).length > 0) {
+          const merged = { ...getOrganizationalLevelRulesMap(), ...serverRules };
+          setOrganizationalLevelRulesMap(merged);
+          setLevelRules(merged);
+        }
       } catch {
         setNiveisOrganizacionais(DEFAULT_ORGANIZATIONAL_LEVELS.slice());
       }
     })();
+
+    const onPermissionsUpdated = () => {
+      setLevelRules(getOrganizationalLevelRulesMap());
+    };
+    window.addEventListener('permissions_updated', onPermissionsUpdated);
+    return () => {
+      window.removeEventListener('permissions_updated', onPermissionsUpdated);
+    };
   }, []);
 
   const unidadeLabel = (usuario?: Pick<EquipeUsuarioResumo, 'unidadeSlug'> | null) =>
@@ -494,8 +503,8 @@ export default function Equipe() {
         setManualErro('Selecione o nível do usuário.');
         return;
       }
-      if (nivelExigeUnidade(manualForm.nivel) && (!manualForm.unidadeSlug || manualForm.unidadeSlug === MATRIZ_UNIDADE_VALUE)) {
-        setManualErro('Para o nível Técnico de Unidade/Aux. Laboratório, é obrigatório selecionar uma unidade (não a Matriz).');
+      if (nivelExigeUnidade(manualForm.nivel, levelRules) && (!manualForm.unidadeSlug || manualForm.unidadeSlug === MATRIZ_UNIDADE_VALUE)) {
+        setManualErro(`Para o nível ${manualForm.nivel}, é obrigatório selecionar uma unidade (não a Matriz).`);
         return;
       }
       if (!manualForm.unidadeSlug) {
@@ -522,7 +531,7 @@ export default function Equipe() {
         email: emailNormalizado,
         ...(celularLimpo ? { celular: celularLimpo } : {}),
         senha: manualForm.senha,
-        role: rolePorNivel(manualForm.nivel),
+        role: rolePorNivel(manualForm.nivel, levelRules),
         organizationalLevel: manualForm.nivel,
       });
       const direitosIniciais = montarDireitosAutomaticosPorNivel(manualForm.nivel);
@@ -925,7 +934,7 @@ export default function Equipe() {
                       const novoNivel = e.target.value;
                       setManualForm((prev) => {
                         let novaUnidade = prev.unidadeSlug;
-                        if (nivelExigeUnidade(novoNivel)) {
+                        if (nivelExigeUnidade(novoNivel, levelRules)) {
                           if (!novaUnidade || novaUnidade === MATRIZ_UNIDADE_VALUE) {
                             const primeiraUnidade = unidades.find((u) => u.slug !== MATRIZ_UNIDADE_VALUE);
                             if (primeiraUnidade) novaUnidade = primeiraUnidade.slug;
@@ -946,8 +955,8 @@ export default function Equipe() {
                   </select>
                   {manualForm.nivel ? (
                     <p className="mt-2 text-xs text-gray-500">
-                      Perfil do sistema: <span className="font-semibold text-gray-700">{roleLabel(rolePorNivel(manualForm.nivel))}</span>
-                      {nivelExigeUnidade(manualForm.nivel) ? (
+                      Perfil do sistema: <span className="font-semibold text-gray-700">{roleLabel(rolePorNivel(manualForm.nivel, levelRules))}</span>
+                      {nivelExigeUnidade(manualForm.nivel, levelRules) ? (
                         <span className="block mt-1 font-medium text-amber-700">
                           ⚠️ Este nível exige vínculo com uma unidade (não a Matriz). O usuário será direcionado ao dashboard da unidade ao fazer login.
                         </span>
@@ -971,7 +980,7 @@ export default function Equipe() {
                     {!loading
                       ? unidades
                           .filter((unidade) => {
-                            if (nivelExigeUnidade(manualForm.nivel)) {
+                            if (nivelExigeUnidade(manualForm.nivel, levelRules)) {
                               return unidade.slug !== MATRIZ_UNIDADE_VALUE;
                             }
                             return true;
@@ -983,7 +992,7 @@ export default function Equipe() {
                           ))
                       : null}
                   </select>
-                  {nivelExigeUnidade(manualForm.nivel) ? (
+                  {nivelExigeUnidade(manualForm.nivel, levelRules) ? (
                     <p className="mt-1 text-xs text-indigo-600 font-medium">
                       O usuário estará vinculado ao dashboard da unidade selecionada.
                     </p>

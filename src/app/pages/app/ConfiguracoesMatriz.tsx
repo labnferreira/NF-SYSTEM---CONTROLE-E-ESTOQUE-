@@ -19,6 +19,13 @@ import {
   saveOrganizationalLevelPermissions,
   removeOrganizationalLevelPermissions,
   saveUserPermissionsOverride,
+  type OrganizationalLevelRulesMap,
+  normalizeOrganizationalLevelRules,
+  getOrganizationalLevelRulesMap,
+  setOrganizationalLevelRulesMap,
+  saveOrganizationalLevelRule,
+  removeOrganizationalLevelRule,
+  isOrganizationalLevelUnitOnly,
 } from '../../utils/organizationalLevels';
 
 const inputClassName =
@@ -100,16 +107,19 @@ export default function ConfiguracoesMatriz() {
 
   const [novoNivel, setNovoNivel] = useState('');
   const [nivelExcluir, setNivelExcluir] = useState<string | null>(null);
+  const [organizationalLevelRules, setOrganizationalLevelRules] = useState<OrganizationalLevelRulesMap>({});
 
   const [modalNivelAberto, setModalNivelAberto] = useState(false);
   const [nomeNivelModal, setNomeNivelModal] = useState('');
   const [nomeNivelOriginalModal, setNomeNivelOriginalModal] = useState<string | null>(null);
+  const [unitOnlyNivelModal, setUnitOnlyNivelModal] = useState(false);
   const [permissoesNivelModal, setPermissoesNivelModal] = useState<Record<string, { read: boolean; write: boolean; delete: boolean }>>({});
 
   const abrirModalNovoNivel = () => {
     const text = String(novoNivel || '').trim();
     setNomeNivelModal(text);
     setNomeNivelOriginalModal(null);
+    setUnitOnlyNivelModal(false);
     const initialPerms: Record<string, { read: boolean; write: boolean; delete: boolean }> = {};
     MODULOS_DISPONIVEIS.forEach((m) => {
       initialPerms[m.key] = { read: true, write: false, delete: false };
@@ -121,6 +131,7 @@ export default function ConfiguracoesMatriz() {
   const abrirModalEditarPermissoesNivel = (nivel: string) => {
     setNomeNivelModal(nivel);
     setNomeNivelOriginalModal(nivel);
+    setUnitOnlyNivelModal(isOrganizationalLevelUnitOnly(nivel, organizationalLevelRules));
     const salvos = getOrganizationalLevelPermissions(nivel);
     const initialPerms: Record<string, { read: boolean; write: boolean; delete: boolean }> = {};
     MODULOS_DISPONIVEIS.forEach((m) => {
@@ -139,6 +150,16 @@ export default function ConfiguracoesMatriz() {
     if (!nomeLimpo) return;
 
     saveOrganizationalLevelPermissions(nomeLimpo, permissoesNivelModal);
+
+    const newKey = nomeLimpo.toLowerCase();
+    const nextRules: OrganizationalLevelRulesMap = { ...organizationalLevelRules };
+    if (nomeNivelOriginalModal && nomeNivelOriginalModal.trim().toLowerCase() !== newKey) {
+      delete nextRules[nomeNivelOriginalModal.trim().toLowerCase()];
+      removeOrganizationalLevelRule(nomeNivelOriginalModal);
+    }
+    nextRules[newKey] = { unitOnly: unitOnlyNivelModal };
+    saveOrganizationalLevelRule(nomeLimpo, { unitOnly: unitOnlyNivelModal });
+    setOrganizationalLevelRules(nextRules);
 
     try {
       const rawUsers = localStorage.getItem('labstock.equipe.usuarios.cache');
@@ -182,9 +203,15 @@ export default function ConfiguracoesMatriz() {
         const payload = {
           ...form,
           organizationalLevels: next,
+          organizationalLevelRules: nextRules,
         };
         const matriz = await salvarMinhaMatrizConfiguracao(payload);
         const niveles = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
+        const returnedRules = normalizeOrganizationalLevelRules((matriz as any)?.organizationalLevelRules);
+        if (Object.keys(returnedRules).length > 0) {
+          setOrganizationalLevelRules(returnedRules);
+          setOrganizationalLevelRulesMap({ ...getOrganizationalLevelRulesMap(), ...returnedRules });
+        }
         setForm((prev) => ({
           ...prev,
           organizationalLevels: niveles,
@@ -351,6 +378,13 @@ export default function ConfiguracoesMatriz() {
         setError(null);
         const matriz = await buscarMinhaMatrizConfiguracao();
         const niveles = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
+        const serverRules = normalizeOrganizationalLevelRules((matriz as any)?.organizationalLevelRules);
+        if (Object.keys(serverRules).length > 0) {
+          setOrganizationalLevelRulesMap({ ...getOrganizationalLevelRulesMap(), ...serverRules });
+          setOrganizationalLevelRules(serverRules);
+        } else {
+          setOrganizationalLevelRules(getOrganizationalLevelRulesMap());
+        }
         setForm({
           nome: matriz.nome || '',
           cidade: matriz.cidade || '',
@@ -390,8 +424,16 @@ export default function ConfiguracoesMatriz() {
       setError(null);
       setSuccess(null);
 
-      const matriz = await salvarMinhaMatrizConfiguracao(form);
+      const payload = Object.keys(organizationalLevelRules).length > 0
+        ? { ...form, organizationalLevelRules }
+        : form;
+      const matriz = await salvarMinhaMatrizConfiguracao(payload);
       const niveles = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
+      const returnedRules = normalizeOrganizationalLevelRules((matriz as any)?.organizationalLevelRules);
+      if (Object.keys(returnedRules).length > 0) {
+        setOrganizationalLevelRules(returnedRules);
+        setOrganizationalLevelRulesMap({ ...getOrganizationalLevelRulesMap(), ...returnedRules });
+      }
       const finalLogo = typeof matriz.logoUrl === 'string' ? matriz.logoUrl : form.logoUrl;
       salvarLogoMatrizSalvaLocal(finalLogo);
       setForm({
@@ -441,11 +483,17 @@ export default function ConfiguracoesMatriz() {
     if (!nivelExcluir) return;
 
     const nivelAlvo = nivelExcluir;
+    const nivelKey = String(nivelAlvo || '').trim().toLowerCase();
     const nextLevels = normalizeOrganizationalLevels(form.organizationalLevels).filter(
-      (item) => item.trim().toLowerCase() !== String(nivelAlvo || '').trim().toLowerCase(),
+      (item) => item.trim().toLowerCase() !== nivelKey,
     );
 
     removeOrganizationalLevelPermissions(nivelAlvo);
+    removeOrganizationalLevelRule(nivelAlvo);
+    const nextRules = { ...organizationalLevelRules };
+    const hadRule = nivelKey in nextRules;
+    delete nextRules[nivelKey];
+    setOrganizationalLevelRules(nextRules);
     setForm((prev) => ({
       ...prev,
       organizationalLevels: nextLevels,
@@ -458,6 +506,7 @@ export default function ConfiguracoesMatriz() {
         const payload = {
           ...form,
           organizationalLevels: nextLevels,
+          ...(hadRule || Object.keys(nextRules).length > 0 ? { organizationalLevelRules: nextRules } : {}),
         };
         const matriz = await salvarMinhaMatrizConfiguracao(payload);
         const niveles = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
@@ -686,11 +735,16 @@ export default function ConfiguracoesMatriz() {
                               key={nivel}
                               className="flex flex-col gap-2 rounded-xl border border-[#E5E8F0] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
                             >
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span className="text-sm font-medium text-gray-900">{nivel}</span>
                                 {getOrganizationalLevelPermissions(nivel) ? (
                                   <span className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[10px] font-semibold text-[#3558C8]">
                                     Permissões personalizadas
+                                  </span>
+                                ) : null}
+                                {isOrganizationalLevelUnitOnly(nivel, organizationalLevelRules) ? (
+                                  <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                    Unicamente de uma unidade
                                   </span>
                                 ) : null}
                               </div>
@@ -905,8 +959,8 @@ export default function ConfiguracoesMatriz() {
       </Tabs>
 
       <Dialog open={Boolean(nivelExcluir)} onOpenChange={(open) => (!open ? fecharExcluirNivel() : null)}>
-        <DialogContent className="sm:max-w-xl rounded-t-3xl sm:rounded-3xl max-h-[92dvh] overflow-y-auto pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-xl rounded-3xl max-h-[92dvh] overflow-hidden p-0 gap-0 flex flex-col">
+          <DialogHeader className="px-6 pt-6 pb-4 pr-12 border-b border-[#F1F3F9] shrink-0">
             <DialogTitle>Excluir nível organizacional</DialogTitle>
             <DialogDescription>
               {nivelExcluir ? `Nível selecionado: ${nivelExcluir}` : 'Selecione um nível para excluir.'}
@@ -914,14 +968,14 @@ export default function ConfiguracoesMatriz() {
           </DialogHeader>
 
           {nivelExcluir ? (
-            <div className="space-y-3 text-sm text-gray-700">
+            <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3 text-sm text-gray-700">
               <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-700">
                 Tem certeza que deseja excluir o nível <strong>"{nivelExcluir}"</strong>? Isso removerá o nível da lista de opções da matriz. Os colaboradores já cadastrados com esse nível não serão alterados.
               </div>
             </div>
           ) : null}
 
-          <DialogFooter>
+          <DialogFooter className="px-6 py-4 border-t border-[#F1F3F9] shrink-0 bg-white pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4">
             <button
               type="button"
               onClick={fecharExcluirNivel}
@@ -944,15 +998,15 @@ export default function ConfiguracoesMatriz() {
 
       {/* Modal de Permissões da Classificação Organizacional */}
       <Dialog open={modalNivelAberto} onOpenChange={setModalNivelAberto}>
-        <DialogContent className="sm:max-w-2xl max-h-[92dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-6">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-2xl max-h-[92dvh] overflow-hidden rounded-3xl p-0 gap-0 flex flex-col">
+          <DialogHeader className="px-6 pt-6 pb-4 pr-12 border-b border-[#F1F3F9] shrink-0">
             <DialogTitle>Permissões da Classificação Organizacional</DialogTitle>
             <DialogDescription>
               Ajuste o nome do nível e defina as permissões que serão associadas automaticamente aos colaboradores cadastrados neste nível.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-5 py-2">
+          <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-gray-500 mb-1">
                 Nome da Classificação Organizacional <span className="text-red-500">*</span>
@@ -964,6 +1018,38 @@ export default function ConfiguracoesMatriz() {
                 className={inputClassName}
                 placeholder="Ex: Supervisor de Qualidade, Biomédico..."
               />
+            </div>
+
+            <div className="rounded-xl border border-[#E5E8F0] p-4 bg-[#F8FAFC]">
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-gray-900 flex flex-wrap items-center gap-2">
+                    <span>Unicamente de uma unidade</span>
+                    {unitOnlyNivelModal ? (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                        Unidade obrigatória
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                        Matriz ou unidade
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500">
+                    Quando marcado, colaboradores deste nível devem ser vinculados unicamente a uma unidade (não à Matriz) e serão direcionados ao dashboard da unidade ao fazer login.
+                  </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
+                  <input
+                    type="checkbox"
+                    aria-label="Unicamente de uma unidade"
+                    checked={unitOnlyNivelModal}
+                    onChange={(e) => setUnitOnlyNivelModal(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#3558C8]"></div>
+                </label>
+              </div>
             </div>
 
             <div>
@@ -1051,7 +1137,7 @@ export default function ConfiguracoesMatriz() {
             </div>
           </div>
 
-          <DialogFooter>
+          <DialogFooter className="px-6 py-4 border-t border-[#F1F3F9] shrink-0 bg-white pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4">
             <button
               type="button"
               onClick={() => setModalNivelAberto(false)}

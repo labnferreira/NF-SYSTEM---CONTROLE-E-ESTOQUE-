@@ -205,14 +205,26 @@ export const diagnosticarItensEventoHistorico = <T extends ProdutoReconciliacaoR
     });
 
     const teveSaidaPosterior = eventosPosteriores.some((ev) => {
-      if (ev.movimento !== 'saida' && ev.movimento !== 'transferencia' && ev.movimento !== 'ajuste') return false;
+      const isSaidaEvento =
+        ev.movimento === 'saida' ||
+        ev.movimento === 'transferencia' ||
+        ev.movimento === 'ajuste' ||
+        ev.type === 'estoque_produto_excluido' ||
+        ev.type === 'estoque_lote_atualizado' ||
+        ev.type === 'solicitacao_enviada';
+      if (!isSaidaEvento) return false;
       const evItens = normalizarItensHistorico(ev.itens);
       if (evItens.length === 0 && produtoAtual && ev.produtoId === produtoAtual.id) return true;
       return evItens.some((cand) => itemBateComOutroItem(item, cand, produtoAtual));
     });
 
     const teveEntradaPosterior = eventosPosteriores.some((ev) => {
-      if (ev.type !== 'estoque_entrada_registrada' && ev.movimento !== 'entrada' && ev.movimento !== 'ajuste') return false;
+      const isEntradaEvento =
+        ev.type === 'estoque_entrada_registrada' ||
+        ev.movimento === 'entrada' ||
+        ev.movimento === 'ajuste' ||
+        ev.type === 'estoque_lote_atualizado';
+      if (!isEntradaEvento) return false;
       const evItens = normalizarItensHistorico(ev.itens);
       if (evItens.length === 0 && produtoAtual && ev.produtoId === produtoAtual.id) return true;
       return evItens.some((cand) => itemBateComOutroItem(item, cand, produtoAtual));
@@ -220,6 +232,19 @@ export const diagnosticarItensEventoHistorico = <T extends ProdutoReconciliacaoR
 
     if (tipoEvento === 'entrada') {
       if (!produtoAtual) {
+        if (teveSaidaPosterior) {
+          return {
+            item,
+            itemKey,
+            tipoEvento,
+            produtoAtual: null,
+            saldoAtual: 0,
+            quantidadeEvento,
+            status: 'ok',
+            motivo: 'Item zerado ou removido após movimentação/saída posterior registrada.',
+            jaReconciliado: false,
+          };
+        }
         return {
           item,
           itemKey,
@@ -421,8 +446,17 @@ export const mapearDivergenciasPorEvento = <T extends ProdutoReconciliacaoRef>(
     if (item.id) chaves.push(`id:${String(item.id).trim()}`);
     const cod = norm(item.codigo || prod?.codigo);
     const lote = norm(item.lote || prod?.lote);
-    if (cod && lote) chaves.push(`cl:${cod}|${lote}`);
-    else if (cod) chaves.push(`c:${cod}`);
+    const nome = norm(item.nome || prod?.nome);
+    if (cod && lote) {
+      chaves.push(`cl:${cod}|${lote}`);
+    } else if (cod) {
+      chaves.push(`c_nolote:${cod}`);
+    }
+    if (cod) chaves.push(`c_any:${cod}`);
+    if (nome && nome.length >= 4) {
+      if (lote) chaves.push(`nl:${nome}|${lote}`);
+      else chaves.push(`n_nolote:${nome}`);
+    }
     for (const k of chaves) {
       const prev = mapa.get(k) || 0;
       if (ts > prev) mapa.set(k, ts);
@@ -434,8 +468,17 @@ export const mapearDivergenciasPorEvento = <T extends ProdutoReconciliacaoRef>(
     if (item.id && (mapa.get(`id:${String(item.id).trim()}`) || 0) > ts) return true;
     const cod = norm(item.codigo || prod?.codigo);
     const lote = norm(item.lote || prod?.lote);
-    if (cod && lote && (mapa.get(`cl:${cod}|${lote}`) || 0) > ts) return true;
-    if (cod && (mapa.get(`c:${cod}`) || 0) > ts) return true;
+    const nome = norm(item.nome || prod?.nome);
+    if (cod && lote) {
+      if ((mapa.get(`cl:${cod}|${lote}`) || 0) > ts) return true;
+      if ((mapa.get(`c_nolote:${cod}`) || 0) > ts) return true;
+    } else if (cod) {
+      if ((mapa.get(`c_any:${cod}`) || 0) > ts) return true;
+    }
+    if (nome && nome.length >= 4) {
+      if (lote && (mapa.get(`nl:${nome}|${lote}`) || 0) > ts) return true;
+      if (!lote && ((mapa.get(`n_nolote:${nome}`) || 0) > ts)) return true;
+    }
     return false;
   };
 
@@ -455,8 +498,18 @@ export const mapearDivergenciasPorEvento = <T extends ProdutoReconciliacaoRef>(
     const itens = normalizarItensHistorico(ev.itens);
     itensNormalizadosPorEvento.set(evId, itens);
     const ts = Date.parse(String(ev.at || '')) || 0;
-    const isSaidaLike = ev.movimento === 'saida' || ev.movimento === 'transferencia' || ev.movimento === 'ajuste';
-    const isEntradaLike = ev.type === 'estoque_entrada_registrada' || ev.movimento === 'entrada' || ev.movimento === 'ajuste';
+    const isSaidaLike =
+      ev.movimento === 'saida' ||
+      ev.movimento === 'transferencia' ||
+      ev.movimento === 'ajuste' ||
+      ev.type === 'estoque_produto_excluido' ||
+      ev.type === 'estoque_lote_atualizado' ||
+      ev.type === 'solicitacao_enviada';
+    const isEntradaLike =
+      ev.type === 'estoque_entrada_registrada' ||
+      ev.movimento === 'entrada' ||
+      ev.movimento === 'ajuste' ||
+      ev.type === 'estoque_lote_atualizado';
 
     if (isSaidaLike) {
       if (itens.length === 0 && ev.produtoId) {
@@ -501,7 +554,9 @@ export const mapearDivergenciasPorEvento = <T extends ProdutoReconciliacaoRef>(
 
       if (tipo === 'entrada') {
         if (!prod) {
-          count += 1;
+          if (!temTsPosterior(maxTsSaidaPorChave, item, prod, ts)) {
+            count += 1;
+          }
         } else if (saldoAtual < qtd && !temTsPosterior(maxTsSaidaPorChave, item, prod, ts)) {
           count += 1;
         }

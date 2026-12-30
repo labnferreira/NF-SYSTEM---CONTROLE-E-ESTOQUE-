@@ -44,12 +44,16 @@ import {
   COLETA_CONFIG_UPDATED_EVENT,
   descreverPadraoColeta,
   formatarMensagemCodigoForaPadrao,
+  gerarCodigoLoteColeta,
+  obterColetas,
   obterConfiguracaoColeta,
   registrarLoteAmostrasParaColeta,
+  sincronizarColetasRemotas,
   sincronizarConfiguracaoColeta,
+  sincronizarConfirmacoesTriagemParaAmostras,
   validarCodigoEtiquetaColeta,
 } from '../../services/coletaService';
-import type { ConfiguracaoColetaParametros } from '../../types/coleta';
+import type { ColetaAtendimento, ConfiguracaoColetaParametros } from '../../types/coleta';
 import { useIsMobile } from '../../components/ui/use-mobile';
 
 type LinhaConferencia = {
@@ -247,6 +251,55 @@ const normalizarCodigos = (value: string) =>
     .map((item) => item.trim())
     .filter(Boolean);
 
+const normComparacaoTriagem = (value: unknown) =>
+  String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+
+const brDataParaIso = (valor?: string) => {
+  const limpa = String(valor || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(limpa)) return limpa;
+  const match = limpa.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : '';
+};
+
+const coletaPertenceAUnidadeEData = (
+  coleta: ColetaAtendimento,
+  unit: { id?: string; name?: string; code?: string } | null | undefined,
+  targetDateIso: string,
+) => {
+  if (!coleta || !unit) return false;
+  const coletaIso = brDataParaIso(coleta.data);
+  if (targetDateIso && coletaIso && coletaIso !== targetDateIso) return false;
+
+  const uColeta = normComparacaoTriagem(coleta.unidade);
+  if (!uColeta || uColeta === 'mtz' || uColeta === 'matriz') {
+    if (unit.name && targetDateIso) {
+      return (
+        String(coleta.codigo || '').trim().toLowerCase() ===
+        gerarCodigoLoteColeta(unit.name, targetDateIso).toLowerCase()
+      );
+    }
+    return false;
+  }
+
+  const uName = normComparacaoTriagem(unit.name);
+  const uCode = normComparacaoTriagem(unit.code);
+  const uId = normComparacaoTriagem(unit.id);
+  if (uName && uColeta === uName) return true;
+  if (uCode && uColeta === uCode) return true;
+  if (uId && uColeta === uId) return true;
+  if (unit.name && targetDateIso) {
+    return (
+      String(coleta.codigo || '').trim().toLowerCase() ===
+      gerarCodigoLoteColeta(unit.name, targetDateIso).toLowerCase()
+    );
+  }
+  return false;
+};
+
 export default function AmostrasHistorico() {
   const session = getSession();
   const [searchParams] = useSearchParams();
@@ -257,6 +310,7 @@ export default function AmostrasHistorico() {
   const [units, setUnits] = useState<AmostrasUnit[]>([]);
   const [sendDates, setSendDates] = useState<AmostrasSendDateCount[]>([]);
   const [events, setEvents] = useState<AmostrasSampleEvent[]>([]);
+  const [coletasTriagem, setColetasTriagem] = useState<ColetaAtendimento[]>(() => obterColetas());
   const [loading, setLoading] = useState(false);
   const [registeringReceived, setRegisteringReceived] = useState(false);
   const [deletingSample, setDeletingSample] = useState(false);
@@ -315,11 +369,12 @@ export default function AmostrasHistorico() {
     setError(null);
 
     try {
-      const [me, datas, unidades, eventos] = await Promise.all([
+      const [me, datas, unidades, eventos, coletasSync] = await Promise.all([
         amostrasMe(),
         amostrasListSendDates(),
         amostrasListUnits(),
         amostrasListEvents({ start_date: targetDate, end_date: targetDate }),
+        sincronizarColetasRemotas().catch(() => obterColetas()),
       ]);
 
       const datasOrdenadas = (Array.isArray(datas) ? datas : []).slice().sort((a, b) => b.send_date.localeCompare(a.send_date));
@@ -333,11 +388,22 @@ export default function AmostrasHistorico() {
       const roleAtual = String(me?.role || '').trim().toLowerCase();
       const unidadeDoUsuario = me?.unit_id ? allUnits.find((unit) => String(unit.id) === String(me.unit_id)) : null;
       const unitsVisiveis = roleAtual === 'unidade' && unidadeDoUsuario ? [unidadeDoUsuario] : allUnits;
+      const coletasLista = Array.isArray(coletasSync) && coletasSync.length > 0 ? coletasSync : obterColetas();
 
       setUser(me);
       setUnits(unitsVisiveis);
       setSendDates(datasOrdenadas);
       setEvents(Array.isArray(eventos) ? eventos : []);
+      setColetasTriagem(coletasLista);
+      if (roleAtual !== 'unidade' && coletasLista.length > 0) {
+        const coletasDaData = coletasLista.filter((c) => {
+          const iso = brDataParaIso(c.data);
+          return (!iso || iso === targetDate) && c.amostras.some((a) => a.bipadoConfirmacao || Number(a.bipsConfirmados || 0) > 0);
+        });
+        if (coletasDaData.length > 0) {
+          void sincronizarConfirmacoesTriagemParaAmostras(coletasDaData);
+        }
+      }
       setSelectedUnitId((current) => {
         if (roleAtual === 'unidade' && me?.unit_id) return String(me.unit_id);
         if (fromUnidadeSlug) {
@@ -369,6 +435,8 @@ export default function AmostrasHistorico() {
     return () => window.clearTimeout(timer);
   }, [feedback]);
 
+  const targetDateIso = conferenceDate || isoToday();
+
   const unidadesComStatus = useMemo<UnidadeComStatus[]>(() => {
     return units.map((unit) => {
       const unitEvents = events.filter((e) => String(e.unit_id || '') === String(unit.id));
@@ -376,7 +444,58 @@ export default function AmostrasHistorico() {
       const sentEvents = sampleEvents.filter((e) => e.event_type === 'sent');
       const receivedEvents = sampleEvents.filter((e) => e.event_type === 'received');
       const sentCount = sentEvents.length;
-      const receivedCount = receivedEvents.length;
+      const receivedCountEvents = receivedEvents.length;
+
+      const coletasUnidade = coletasTriagem.filter((c) =>
+        coletaPertenceAUnidadeEData(c, unit, targetDateIso),
+      );
+
+      // Mapeia confirmações vindas da Triagem (/app/coleta) por código de barras
+      const triagemPorBarcode = new Map<string, { bips: number; confirmada: boolean }>();
+      for (const col of coletasUnidade) {
+        for (const am of col.amostras || []) {
+          const bc = String(am.codigoBarrasEtiqueta || '').trim().toLowerCase();
+          if (!bc) continue;
+          const totalTubos = Math.max(1, Number(am.quantidadeTubos || 1));
+          const bips = am.bipadoConfirmacao ? totalTubos : Math.max(0, Number(am.bipsConfirmados || 0));
+          const prev = triagemPorBarcode.get(bc);
+          triagemPorBarcode.set(bc, {
+            bips: Math.max(prev?.bips || 0, bips),
+            confirmada: Boolean(prev?.confirmada || am.bipadoConfirmacao),
+          });
+        }
+      }
+
+      const sentPorBarcode = new Map<string, number>();
+      for (const ev of sentEvents) {
+        const bc = String(ev.barcode || '').trim().toLowerCase();
+        if (bc) sentPorBarcode.set(bc, (sentPorBarcode.get(bc) || 0) + 1);
+      }
+      const receivedPorBarcode = new Map<string, number>();
+      for (const ev of receivedEvents) {
+        const bc = String(ev.barcode || '').trim().toLowerCase();
+        if (bc) receivedPorBarcode.set(bc, (receivedPorBarcode.get(bc) || 0) + 1);
+      }
+
+      let receivedCountUnificado = receivedCountEvents;
+      if (triagemPorBarcode.size > 0) {
+        const todasChaves = new Set<string>([
+          ...sentPorBarcode.keys(),
+          ...receivedPorBarcode.keys(),
+        ]);
+        let somaRecebidos = 0;
+        for (const bc of todasChaves) {
+          const evRec = receivedPorBarcode.get(bc) || 0;
+          const evSent = sentPorBarcode.get(bc) || 0;
+          const tri = triagemPorBarcode.get(bc);
+          if (tri) {
+            somaRecebidos += tri.confirmada ? Math.max(evRec, evSent, tri.bips) : Math.max(evRec, tri.bips);
+          } else {
+            somaRecebidos += evRec;
+          }
+        }
+        receivedCountUnificado = Math.max(receivedCountEvents, somaRecebidos);
+      }
 
       const caixaEnviada = unitEvents.some((e) => {
         const { envio } = parseStatusCaixa(e.box_status);
@@ -402,7 +521,12 @@ export default function AmostrasHistorico() {
         };
       }
 
-      const conferido = sentCount > 0 ? receivedCount >= sentCount : caixaRecebida;
+      const loteConfirmadoNaTriagem =
+        coletasUnidade.length > 0 && coletasUnidade.every((c) => c.status === 'confirmado');
+      const conferido =
+        sentCount > 0
+          ? receivedCountUnificado >= sentCount || loteConfirmadoNaTriagem
+          : caixaRecebida;
 
       return {
         id: unit.id,
@@ -410,12 +534,12 @@ export default function AmostrasHistorico() {
         code: unit.code,
         status: conferido ? 'conferido' : 'pendente',
         sentCount,
-        receivedCount,
+        receivedCount: receivedCountUnificado,
         caixaEnviada,
         caixaRecebida,
       };
     });
-  }, [units, events]);
+  }, [units, events, coletasTriagem, targetDateIso]);
 
   const unidadeSelecionadaComStatus = useMemo(
     () => unidadesComStatus.find((u) => String(u.id) === String(selectedUnitId)) || null,
@@ -502,17 +626,45 @@ export default function AmostrasHistorico() {
       map.set(key, current);
     }
 
+    const triagemPorBarcode = new Map<string, { bips: number; confirmada: boolean; conferente: string }>();
+    if (selectedUnit) {
+      const coletasUnidadeSelecionada = coletasTriagem.filter((c) =>
+        coletaPertenceAUnidadeEData(c, selectedUnit, targetDateIso),
+      );
+      for (const col of coletasUnidadeSelecionada) {
+        for (const am of col.amostras || []) {
+          const bc = String(am.codigoBarrasEtiqueta || '').trim().toLowerCase();
+          if (!bc) continue;
+          const totalTubos = Math.max(1, Number(am.quantidadeTubos || 1));
+          const bips = am.bipadoConfirmacao ? totalTubos : Math.max(0, Number(am.bipsConfirmados || 0));
+          const conferente = String(am.conferenteNome || col.conferente || '').trim();
+          const prev = triagemPorBarcode.get(bc);
+          triagemPorBarcode.set(bc, {
+            bips: Math.max(prev?.bips || 0, bips),
+            confirmada: Boolean(prev?.confirmada || am.bipadoConfirmacao),
+            conferente: prev?.conferente || conferente,
+          });
+        }
+      }
+    }
+
     return Array.from(map.values())
       .map<LinhaConferencia>((item) => {
-        const diferenca = Math.abs(item.sentCount - item.receivedCount);
-        const status: LinhaConferencia['status'] =
-          item.sentCount === item.receivedCount ? 'confirmed' : item.sentCount > item.receivedCount ? 'pending' : 'extra';
+        const tri = triagemPorBarcode.get(item.barcode.trim().toLowerCase());
+        const receivedCount = tri
+          ? tri.confirmada
+            ? Math.max(item.receivedCount, item.sentCount, tri.bips)
+            : Math.max(item.receivedCount, tri.bips)
+          : item.receivedCount;
 
-        // O responsável só é adicionado após a conferência de códigos recebidos,
-        // sendo colocado como responsável quem recebeu o código/amostra
+        const diferenca = Math.abs(item.sentCount - receivedCount);
+        const status: LinhaConferencia['status'] =
+          item.sentCount === receivedCount ? 'confirmed' : item.sentCount > receivedCount ? 'pending' : 'extra';
+
+        // O responsável é exibido após a conferência (seja pelo recebimento direto ou pela Triagem)
         const responsavel =
-          item.receivedCount > 0 && item.responsavelRecebimento
-            ? item.responsavelRecebimento
+          receivedCount > 0
+            ? (item.responsavelRecebimento || tri?.conferente || '-')
             : '-';
 
         return {
@@ -520,7 +672,7 @@ export default function AmostrasHistorico() {
           unitName: item.unitName,
           barcode: item.barcode,
           sentCount: item.sentCount,
-          receivedCount: item.receivedCount,
+          receivedCount,
           responsavel,
           status,
           diferenca,
@@ -530,7 +682,7 @@ export default function AmostrasHistorico() {
         if (orderMap[a.status] !== orderMap[b.status]) return orderMap[a.status] - orderMap[b.status];
         return a.barcode.localeCompare(b.barcode);
       });
-  }, [conferenceEvents, selectedUnit?.name, selectedUnitId]);
+  }, [conferenceEvents, selectedUnit, selectedUnitId, coletasTriagem, targetDateIso]);
 
   const resumoStatus = useMemo(
     () =>

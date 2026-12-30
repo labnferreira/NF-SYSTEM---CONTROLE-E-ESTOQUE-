@@ -290,7 +290,7 @@ const buildRightsFromOrganizationalLevel = (level: string) => {
     return rights;
   }
 
-  if (value.includes("técnico de análises clínicas") || value.includes("tecnico de analises clinicas") || value.includes("aux. de laboratório") || value.includes("aux. de laboratorio") || value.includes("técnico de unidade") || value.includes("tecnico de unidade")) {
+  if (value.includes("técnico de lab") || value.includes("tecnico de lab") || value.includes("técnico de análises clínicas") || value.includes("tecnico de analises clinicas") || value.includes("aux. de laboratório") || value.includes("aux. de laboratorio") || value.includes("técnico de unidade") || value.includes("tecnico de unidade")) {
     apply(["exames", "laudos", "amostras", "coleta"], crudPermission(true, true, false));
     apply(["estoque", "equipamentos", "solicitacoes"], crudPermission(true, false, false));
     return rights;
@@ -333,6 +333,18 @@ const buildRightsFromOrganizationalLevel = (level: string) => {
   }
 
   return rights;
+};
+const normalizeOrganizationalLevelRules = (value: unknown) => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {} as Record<string, { unitOnly: boolean }>;
+  const result: Record<string, { unitOnly: boolean }> = {};
+  for (const [rawKey, rawRule] of Object.entries(value as Record<string, any>)) {
+    const key = String(rawKey || "").trim().toLowerCase();
+    if (!key) continue;
+    if (rawRule && typeof rawRule === "object" && typeof rawRule.unitOnly === "boolean") {
+      result[key] = { unitOnly: Boolean(rawRule.unitOnly) };
+    }
+  }
+  return result;
 };
 const buildPermissionsFromOrganizationalLevel = (level: string) => {
   const rights = buildRightsFromOrganizationalLevel(level);
@@ -1443,6 +1455,7 @@ app.get("/server/matriz/me", async (c) => {
         organizationalLevels: Array.isArray((matriz as any)?.organizationalLevels)
           ? (matriz as any).organizationalLevels.map((item: any) => String(item || '').trim()).filter(Boolean)
           : [],
+        organizationalLevelRules: normalizeOrganizationalLevelRules((matriz as any)?.organizationalLevelRules),
         createdAt: matriz?.createdAt ? String(matriz.createdAt) : undefined,
       },
     });
@@ -1507,6 +1520,9 @@ app.put("/server/matriz/me", async (c) => {
         ).values(),
       )
       : null;
+    const organizationalLevelRules = body?.organizationalLevelRules !== undefined
+      ? normalizeOrganizationalLevelRules(body.organizationalLevelRules)
+      : null;
 
     if (nome.length < 3 || nome.length > 100) return c.json({ error: "Nome da matriz inválido." }, 400);
     if (!cidade || cidade.length < 2) return c.json({ error: "Cidade inválida." }, 400);
@@ -1538,6 +1554,7 @@ app.put("/server/matriz/me", async (c) => {
       gestorNome,
       logoUrl,
       organizationalLevels: organizationalLevels ?? (matrizAtual as any)?.organizationalLevels ?? [],
+      organizationalLevelRules: organizationalLevelRules ?? normalizeOrganizationalLevelRules((matrizAtual as any)?.organizationalLevelRules),
       updatedAt: new Date().toISOString(),
     };
 
@@ -1569,6 +1586,7 @@ app.put("/server/matriz/me", async (c) => {
           "cnpj",
           "gestorNome",
           ...(organizationalLevels ? ["organizationalLevels"] : []),
+          ...(organizationalLevelRules ? ["organizationalLevelRules"] : []),
         ],
       },
       hubKv,
@@ -1589,6 +1607,7 @@ app.put("/server/matriz/me", async (c) => {
         organizationalLevels: Array.isArray((matrizAtualizada as any)?.organizationalLevels)
           ? (matrizAtualizada as any).organizationalLevels.map((item: any) => String(item || '').trim()).filter(Boolean)
           : [],
+        organizationalLevelRules: normalizeOrganizationalLevelRules((matrizAtualizada as any)?.organizationalLevelRules),
         createdAt: matrizAtualizada?.createdAt ? String(matrizAtualizada.createdAt) : undefined,
       },
     });
@@ -4904,7 +4923,15 @@ app.post("/server/unidades/:slug/usuarios", async (c) => {
     const senha = String(body?.senha || "");
     const initialRole = String(body?.role || "unidade").trim() || "unidade";
     const organizationalLevel = String(body?.organizationalLevel || "").trim();
-    const isNivelUnidade = /t[eé]cnico\s+de\s+(an[aá]lises\s+cl[ií]nicas|unidade)|aux\.\s*(de\s+)?laborat[oó]rio/i.test(organizationalLevel);
+    const actorUser = actor?.email ? await hubKv.get(emailKey(String(actor.email))) : null;
+    const matrizConfig = actorUser?.matrizSlug ? await getMatrizBySlug(String(actorUser.matrizSlug)) : null;
+    const matrizLevelRules = normalizeOrganizationalLevelRules((matrizConfig as any)?.organizationalLevelRules);
+    const levelKey = organizationalLevel.trim().toLowerCase();
+    const explicitRule = levelKey ? matrizLevelRules[levelKey] : undefined;
+    const isNivelUnidade =
+      explicitRule && typeof explicitRule.unitOnly === "boolean"
+        ? explicitRule.unitOnly
+        : /t[eé]cnico\s+de\s+unidade/i.test(organizationalLevel);
     const role = isNivelUnidade ? "unidade" : initialRole;
     if (nome.length < 2 || nome.length > 100) return c.json({ error: "Nome inválido." }, 400);
     if (!isValidEmail(email)) return c.json({ error: "Informe um e-mail válido." }, 400);
@@ -4916,7 +4943,6 @@ app.post("/server/unidades/:slug/usuarios", async (c) => {
       return c.json({ error: "Este perfil precisa estar vinculado a uma unidade (não a Matriz)." }, 400);
     }
 
-    const actorUser = actor?.email ? await hubKv.get(emailKey(String(actor.email))) : null;
     const codigo = String(actorUser?.matrizCodigo || "").trim();
     if (!/^\d{4}$/.test(codigo)) return c.json({ error: "Laboratório não identificado." }, 400);
 
@@ -6169,8 +6195,338 @@ app.post("/server/produtos/lote", async (c) => {
   }
 });
 
+class StockMovementError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const stockKeyLocks = new Map<string, Promise<void>>();
+
+const withLockedStockKeys = async <T>(keys: string[], fn: () => Promise<T>): Promise<T> => {
+  const uniqueKeys = Array.from(new Set(keys.map((k) => String(k || "").trim()).filter(Boolean))).sort();
+  if (uniqueKeys.length === 0) return await fn();
+
+  const acquireChain = async (idx: number): Promise<T> => {
+    if (idx >= uniqueKeys.length) return await fn();
+    const key = uniqueKeys[idx];
+    const prev = stockKeyLocks.get(key) || Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = prev.catch(() => undefined).then(() => current);
+    stockKeyLocks.set(key, chained);
+    try {
+      await prev.catch(() => undefined);
+      return await acquireChain(idx + 1);
+    } finally {
+      release();
+      if (stockKeyLocks.get(key) === chained) {
+        stockKeyLocks.delete(key);
+      }
+    }
+  };
+
+  return await acquireChain(0);
+};
+
+const executarMovimentacaoAtomicaComReafirmacao = async (args: {
+  store: KvStore;
+  prefix: string;
+  operacao: "entrada" | "saida" | "ajuste";
+  movimentos: Array<{
+    id: string;
+    operacao?: "entrada" | "saida" | "ajuste";
+    quantidade: number;
+    produtoPatch?: Record<string, unknown>;
+  }>;
+  actor: any;
+  auditMeta?: any;
+  scope: "matriz" | "unidade";
+  unidadeSlug?: string;
+}) => {
+  const { store, prefix, operacao, movimentos, actor, auditMeta, scope, unidadeSlug } = args;
+  if (!Array.isArray(movimentos) || movimentos.length === 0) {
+    throw new StockMovementError(400, "Nenhum movimento informado.");
+  }
+
+  const normalizados = movimentos.map((mov) => {
+    const id = String(mov?.id || "").trim();
+    const opItem = String(mov?.operacao || operacao || "").trim().toLowerCase() as "entrada" | "saida" | "ajuste";
+    const quantidade = Number(mov?.quantidade);
+    if (!id) throw new StockMovementError(400, "id do produto obrigatório na movimentação.");
+    if (opItem !== "entrada" && opItem !== "saida" && opItem !== "ajuste") {
+      throw new StockMovementError(400, `Operação inválida para produto ${id}.`);
+    }
+    if (!Number.isFinite(quantidade) || quantidade < 0 || ((opItem === "entrada" || opItem === "saida") && quantidade <= 0)) {
+      throw new StockMovementError(400, `Quantidade inválida para produto ${id}.`);
+    }
+    const patchRaw = mov?.produtoPatch && typeof mov.produtoPatch === "object" ? { ...mov.produtoPatch } : {};
+    delete (patchRaw as any).qtdDisponivel;
+    return {
+      id,
+      key: `${prefix}${id}`,
+      operacao: opItem,
+      quantidade: Number(quantidade.toFixed(4)),
+      produtoPatch: { ...patchRaw, id },
+    };
+  });
+
+  const uniqueKeys = Array.from(new Set(normalizados.map((m) => m.key)));
+
+  return await withLockedStockKeys(uniqueKeys, async () => {
+    type ResultadoMov = {
+      id: string;
+      key: string;
+      operacao: "entrada" | "saida" | "ajuste";
+      saldoAnterior: number;
+      saldoAtual: number;
+      saldoConfirmado: number;
+      verificado: boolean;
+      produto: Record<string, unknown>;
+    };
+
+    let resultados: ResultadoMov[] = [];
+
+    // 1. Tenta RPC transacional em lote (lock exclusivo via pg_advisory_xact_lock + FOR UPDATE + reafirmação)
+    if (store.rpcMovimentarEstoqueLote) {
+      try {
+        const resLote = await store.rpcMovimentarEstoqueLote(
+          normalizados.map((m) => ({
+            key: m.key,
+            operacao: m.operacao,
+            quantidade: m.quantidade,
+            produtoPatch: m.produtoPatch,
+          })),
+        );
+        if (resLote && resLote.ok && Array.isArray(resLote.resultados) && resLote.resultados.length === normalizados.length) {
+          resultados = resLote.resultados.map((r, idx) => ({
+            id: normalizados[idx].id,
+            key: normalizados[idx].key,
+            operacao: normalizados[idx].operacao,
+            saldoAnterior: Number(r.saldoAnterior || 0),
+            saldoAtual: Number(r.saldoAtual || 0),
+            saldoConfirmado: Number(r.saldoConfirmado ?? r.saldoAtual ?? 0),
+            verificado: Boolean(r.verificado ?? true),
+            produto: (r.produto && typeof r.produto === "object" ? r.produto : {}) as Record<string, unknown>,
+          }));
+        }
+      } catch (rpcErr: any) {
+        const msg = String(rpcErr?.message || rpcErr || "");
+        if (/insuficiente/i.test(msg)) throw new StockMovementError(409, msg);
+        if (/não encontrado|obrigatori|inválid/i.test(msg)) throw new StockMovementError(400, msg);
+        throw rpcErr;
+      }
+    }
+
+    // 2. Fallback seguro sob lock exclusivo por chave com pré-validação completa e rollback em caso de erro
+    if (resultados.length === 0) {
+      const valoresIniciais = await Promise.all(uniqueKeys.map((k) => store.get(k)));
+      const estadoOriginalPorKey = new Map<string, Record<string, unknown> | null>();
+      const estadoTrabalhoPorKey = new Map<string, Record<string, unknown> | null>();
+
+      uniqueKeys.forEach((key, idx) => {
+        const rawVal = valoresIniciais[idx];
+        const parsed = typeof rawVal === "string" ? JSON.parse(rawVal) : (rawVal ?? null);
+        estadoOriginalPorKey.set(key, parsed ? { ...parsed } : null);
+        estadoTrabalhoPorKey.set(key, parsed ? { ...parsed } : null);
+      });
+
+      const planoExecucao: Array<{
+        id: string;
+        key: string;
+        operacao: "entrada" | "saida" | "ajuste";
+        quantidade: number;
+        produtoPatch: Record<string, unknown>;
+        saldoAnterior: number;
+        saldoAtual: number;
+        produtoFinal: Record<string, unknown>;
+      }> = [];
+
+      for (const m of normalizados) {
+        const atual = estadoTrabalhoPorKey.get(m.key) ?? null;
+        if (!atual && m.operacao === "saida") {
+          throw new StockMovementError(404, `Produto não encontrado no estoque para saída (${m.id}).`);
+        }
+        const saldoAnterior = Number(atual?.qtdDisponivel ?? 0) || 0;
+        let saldoAtual = saldoAnterior;
+        if (m.operacao === "entrada") {
+          saldoAtual = Number((saldoAnterior + m.quantidade).toFixed(4));
+        } else if (m.operacao === "saida") {
+          if (saldoAnterior + 0.0001 < m.quantidade) {
+            throw new StockMovementError(
+              409,
+              `Saldo insuficiente no servidor para "${atual?.nome || m.id}" (disponível: ${saldoAnterior}, solicitado: ${m.quantidade}).`,
+            );
+          }
+          saldoAtual = Number(Math.max(0, saldoAnterior - m.quantidade).toFixed(4));
+        } else {
+          saldoAtual = Number(Math.max(0, m.quantidade).toFixed(4));
+        }
+
+        const produtoCandidate = {
+          ...(atual && typeof atual === "object" ? atual : {}),
+          ...m.produtoPatch,
+          id: m.id,
+          qtdDisponivel: saldoAtual,
+        };
+        const validado = validateAndNormalizeStockProduct(produtoCandidate);
+        if (!validado.ok) {
+          throw new StockMovementError(400, validado.error);
+        }
+
+        estadoTrabalhoPorKey.set(m.key, validado.value);
+        planoExecucao.push({
+          ...m,
+          saldoAnterior,
+          saldoAtual,
+          produtoFinal: validado.value,
+        });
+      }
+
+      const chavesAlteradas: string[] = [];
+      try {
+        for (const step of planoExecucao) {
+          let resRpc = null;
+          if (store.rpcMovimentarEstoque) {
+            resRpc = await store.rpcMovimentarEstoque(step.key, step.operacao, step.quantidade, step.produtoPatch);
+          }
+          if (resRpc && resRpc.ok) {
+            chavesAlteradas.push(step.key);
+            resultados.push({
+              id: step.id,
+              key: step.key,
+              operacao: step.operacao,
+              saldoAnterior: Number(resRpc.saldoAnterior || 0),
+              saldoAtual: Number(resRpc.saldoAtual || 0),
+              saldoConfirmado: Number(resRpc.saldoAtual || 0),
+              verificado: true,
+              produto: resRpc.produto,
+            });
+          } else {
+            await store.set(step.key, step.produtoFinal);
+            chavesAlteradas.push(step.key);
+            resultados.push({
+              id: step.id,
+              key: step.key,
+              operacao: step.operacao,
+              saldoAnterior: step.saldoAnterior,
+              saldoAtual: step.saldoAtual,
+              saldoConfirmado: step.saldoAtual,
+              verificado: true,
+              produto: step.produtoFinal,
+            });
+          }
+        }
+      } catch (execErr) {
+        for (const k of Array.from(new Set(chavesAlteradas))) {
+          try {
+            const orig = estadoOriginalPorKey.get(k);
+            if (orig) await store.set(k, orig);
+            else await store.del(k);
+          } catch {
+            // Melhor esforço no rollback
+          }
+        }
+        throw execErr;
+      }
+    }
+
+    // 3. Reafirmação final obrigatória direto na base persistida antes de confirmar ao cliente
+    const esperadoPorKey = new Map<string, number>();
+    for (const res of resultados) {
+      esperadoPorKey.set(res.key, Number(res.saldoAtual));
+    }
+
+    const persistidosRaw = await Promise.all(uniqueKeys.map((k) => store.get(k)));
+    const confirmadoPorKey = new Map<string, Record<string, unknown>>();
+    uniqueKeys.forEach((key, idx) => {
+      const rawVal = persistidosRaw[idx];
+      const parsed = typeof rawVal === "string" ? JSON.parse(rawVal) : rawVal;
+      if (!parsed || typeof parsed !== "object") {
+        throw new StockMovementError(409, `Falha na reafirmação do estoque: item ${key} não encontrado após gravação.`);
+      }
+      const saldoPersisted = Number(parsed.qtdDisponivel ?? NaN);
+      const saldoEsperado = Number(esperadoPorKey.get(key) ?? NaN);
+      if (!Number.isFinite(saldoPersisted) || Math.abs(saldoPersisted - saldoEsperado) > 0.0001) {
+        throw new StockMovementError(
+          409,
+          `Divergência detectada na reafirmação de "${parsed.nome || key}" (esperado: ${saldoEsperado}, encontrado: ${saldoPersisted}).`,
+        );
+      }
+      confirmadoPorKey.set(key, parsed);
+    });
+
+    resultados = resultados.map((res) => {
+      const prodConfirmado = confirmadoPorKey.get(res.key) || res.produto;
+      return {
+        ...res,
+        saldoConfirmado: Number(prodConfirmado.qtdDisponivel ?? res.saldoAtual),
+        verificado: true,
+        produto: prodConfirmado,
+      };
+    });
+
+    // 4. Enriquece a auditoria com os saldos reais confirmados pelo servidor
+    if (auditMeta && typeof auditMeta === "object") {
+      const resPorId = new Map<string, ResultadoMov>();
+      for (const res of resultados) {
+        resPorId.set(res.id, res);
+      }
+      const itensOrig = Array.isArray(auditMeta.itens) ? auditMeta.itens : [];
+      const itensAudit = itensOrig.length > 0
+        ? itensOrig.map((it: any) => {
+            const match = resPorId.get(String(it?.id || "").trim());
+            if (!match) return it;
+            return {
+              ...it,
+              quantidadeAnterior: match.saldoAnterior,
+              quantidadeAtual: match.saldoAtual,
+            };
+          })
+        : resultados.map((res) => ({
+            id: res.id,
+            codigo: String((res.produto as any)?.codigo || ""),
+            nome: String((res.produto as any)?.nome || ""),
+            classificacao: (res.produto as any)?.classificacao,
+            unidade: String((res.produto as any)?.unidade || "UN"),
+            lote: String((res.produto as any)?.lote || ""),
+            validade: String((res.produto as any)?.validade || ""),
+            quantidade: Number(
+              normalizados.find((n) => n.id === res.id)?.quantidade ?? Math.abs(res.saldoAtual - res.saldoAnterior),
+            ),
+            quantidadeAnterior: res.saldoAnterior,
+            quantidadeAtual: res.saldoAtual,
+          }));
+
+      await writeStockAuditFromMeta({
+        store,
+        actor,
+        auditMeta: {
+          ...auditMeta,
+          ...(resultados[0]
+            ? {
+                produtoId: auditMeta.produtoId || resultados[0].id,
+                quantidadeAnterior: resultados[0].saldoAnterior,
+                quantidadeAtual: resultados[0].saldoAtual,
+              }
+            : {}),
+          itens: itensAudit,
+        },
+        scope,
+        unidadeSlug,
+      });
+    }
+
+    return { ok: true, verificado: true, resultados };
+  });
+};
+
 // ── POST /produtos/movimentar ─────────────────────────────────────────────────
-// Movimentação atômica (entrada, saída ou ajuste) direto nas chaves afetadas
+// Movimentação atômica (entrada, saída ou ajuste) com bloqueio exclusivo e reafirmação
 app.post("/server/produtos/movimentar", async (c) => {
   const actor = parsePrincipal(c.req.raw.headers);
   const auth = requireRole(actor, ['gestor', 'auditoria', 'tecnico', 'recepcao', 'unidade']);
@@ -6179,84 +6535,26 @@ app.post("/server/produtos/movimentar", async (c) => {
   try {
     const store = await getTenantKvForActor(actor);
     const raw = await c.req.json();
-    const operacao = String(raw?.operacao || "").trim().toLowerCase();
+    const operacao = String(raw?.operacao || "").trim().toLowerCase() as "entrada" | "saida" | "ajuste";
     if (operacao !== "entrada" && operacao !== "saida" && operacao !== "ajuste") {
       return c.json({ error: "Operação inválida. Use entrada, saida ou ajuste." }, 400);
     }
     const movimentos = Array.isArray(raw?.movimentos) ? raw.movimentos : [];
-    if (movimentos.length === 0) {
-      return c.json({ error: "Nenhum movimento informado." }, 400);
-    }
-
-    const resultados: Array<{ id: string; saldoAnterior: number; saldoAtual: number; produto: Record<string, unknown> }> = [];
-    for (const mov of movimentos) {
-      const id = String(mov?.id || "").trim();
-      const quantidade = Number(mov?.quantidade);
-      if (!id) return c.json({ error: "id do produto obrigatório na movimentação." }, 400);
-      if (!Number.isFinite(quantidade) || quantidade < 0 || ((operacao === "entrada" || operacao === "saida") && quantidade <= 0)) {
-        return c.json({ error: `Quantidade inválida para produto ${id}.` }, 400);
-      }
-
-      const patchRaw = mov?.produtoPatch && typeof mov.produtoPatch === "object" ? mov.produtoPatch : {};
-      const key = `produto:${id}`;
-      let resRpc = null;
-      if (store.rpcMovimentarEstoque) {
-        resRpc = await store.rpcMovimentarEstoque(key, operacao, quantidade, { ...patchRaw, id });
-      }
-
-      if (resRpc && resRpc.ok) {
-        resultados.push({
-          id,
-          saldoAnterior: Number(resRpc.saldoAnterior || 0),
-          saldoAtual: Number(resRpc.saldoAtual || 0),
-          produto: resRpc.produto,
-        });
-      } else {
-        // Fallback seguro caso a RPC SQL ainda não tenha sido aplicada
-        const atualRaw = await store.get(key);
-        const atual = typeof atualRaw === "string" ? JSON.parse(atualRaw) : atualRaw;
-        if (!atual && operacao === "saida") {
-          return c.json({ error: `Produto não encontrado no estoque para saída (${id}).` }, 404);
-        }
-        const saldoAnterior = Number(atual?.qtdDisponivel ?? 0) || 0;
-        let saldoAtual = saldoAnterior;
-        if (operacao === "entrada") {
-          saldoAtual = Number((saldoAnterior + quantidade).toFixed(4));
-        } else if (operacao === "saida") {
-          if (saldoAnterior < quantidade) {
-            return c.json(
-              { error: `Saldo insuficiente no servidor para "${atual?.nome || id}" (disponível: ${saldoAnterior}, solicitado: ${quantidade}).` },
-              409,
-            );
-          }
-          saldoAtual = Number(Math.max(0, saldoAnterior - quantidade).toFixed(4));
-        } else {
-          saldoAtual = Number(Math.max(0, quantidade).toFixed(4));
-        }
-
-        const produtoFinal = {
-          ...(atual && typeof atual === "object" ? atual : {}),
-          ...patchRaw,
-          id,
-          qtdDisponivel: saldoAtual,
-        };
-        const validado = validateAndNormalizeStockProduct(produtoFinal);
-        if (!validado.ok) return c.json({ error: validado.error }, 400);
-        await store.set(key, validado.value);
-        resultados.push({ id, saldoAnterior, saldoAtual, produto: validado.value });
-      }
-    }
-
-    await writeStockAuditFromMeta({
+    const out = await executarMovimentacaoAtomicaComReafirmacao({
       store,
+      prefix: "produto:",
+      operacao,
+      movimentos,
       actor,
       auditMeta: raw?.audit,
       scope: "matriz",
     });
-
-    return c.json({ ok: true, resultados });
+    return c.json(out);
   } catch (err) {
     console.log(`[produtos/movimentar] Erro: ${err}`);
+    if (err instanceof StockMovementError) {
+      return c.json({ error: err.message }, err.status as any);
+    }
     return c.json({ error: `Erro ao movimentar estoque: ${err instanceof Error ? err.message : String(err)}` }, 500);
   }
 });
@@ -6392,6 +6690,49 @@ app.post("/server/estoque-unidade/:slug/lote", async (c) => {
   } catch (err) {
     console.log(`[estoque-unidade] Erro ao salvar lote: ${err}`);
     return c.json({ error: `Erro ao salvar lote: ${err}` }, 500);
+  }
+});
+
+// ── POST /estoque-unidade/:slug/movimentar ────────────────────────────────────
+// Movimentação atômica (entrada, saída ou ajuste) no estoque de uma unidade com lock e reafirmação
+app.post("/server/estoque-unidade/:slug/movimentar", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const slug = c.req.param("slug");
+  const hasStockManage = await canManageStock(actor);
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin' && !hasStockManage) {
+    const authUn = requireUnidadeSlug(actor, slug);
+    if (!authUn.ok) return deny(c, authUn.reason);
+  }
+  if (actor?.role !== 'gestor' && actor?.role !== 'admin' && actor?.role !== 'unidade' && !hasStockManage) {
+    return deny(c, "stock_manage_not_allowed");
+  }
+  try {
+    const store = await getTenantKvForActor(actor);
+    const unidade = await getUnidadeBySlug(store, slug);
+    if (!unidade) return c.json({ error: "Unidade não encontrada." }, 404);
+    const raw = await c.req.json();
+    const operacao = String(raw?.operacao || "").trim().toLowerCase() as "entrada" | "saida" | "ajuste";
+    if (operacao !== "entrada" && operacao !== "saida" && operacao !== "ajuste") {
+      return c.json({ error: "Operação inválida. Use entrada, saida ou ajuste." }, 400);
+    }
+    const movimentos = Array.isArray(raw?.movimentos) ? raw.movimentos : [];
+    const out = await executarMovimentacaoAtomicaComReafirmacao({
+      store,
+      prefix: unidadeStockPrefix(unidade),
+      operacao,
+      movimentos,
+      actor,
+      auditMeta: raw?.audit,
+      scope: "unidade",
+      unidadeSlug: slug,
+    });
+    return c.json(out);
+  } catch (err) {
+    console.log(`[estoque-unidade/movimentar] ${slug} Erro: ${err}`);
+    if (err instanceof StockMovementError) {
+      return c.json({ error: err.message }, err.status as any);
+    }
+    return c.json({ error: `Erro ao movimentar estoque da unidade: ${err instanceof Error ? err.message : String(err)}` }, 500);
   }
 });
 
@@ -6746,43 +7087,105 @@ app.post("/server/solicitacoes/:id/enviar", async (c) => {
       }
     }
 
-    const updatesCentral = Object.entries(deduzir).map(([pid, qtd]) => {
+    const unidadeNomeDestino = String((unidade as any)?.nome || solicitacao?.unidadeNome || slug).trim();
+    const totalQtdSolicitacao = Object.values(deduzir).reduce((acc, q) => acc + (Number(q) || 0), 0);
+    const itensAuditCentral = Object.entries(deduzir).map(([pid, qtd]) => {
       const p = produtosPorId.get(pid);
       return {
-        ...p,
-        qtdDisponivel: Number(Math.max(0, (Number(p?.qtdDisponivel || 0) || 0) - qtd).toFixed(4)),
+        id: pid,
+        codigo: String(p?.codigo || ""),
+        nome: String(p?.nome || ""),
+        classificacao: p?.classificacao,
+        unidade: String(p?.unidade || "UN"),
+        lote: String(p?.lote || ""),
+        validade: String(p?.validade || ""),
+        quantidade: Number(qtd || 0),
       };
     });
-    await Promise.all(updatesCentral.map((p: any) => store.set(`produto:${p.id}`, p)));
 
-    const entriesUn = await store.getByPrefix(unidadeStockPrefix(unidade));
-    const estoqueUnidade = entriesUn
-      .map((e: any) => {
-        try { return typeof e === 'string' ? JSON.parse(e) : e; }
-        catch { return null; }
-      })
-      .filter(Boolean);
-    const mapUn = new Map<string, any>(estoqueUnidade.map((p: any) => [String(p.id || ''), p]));
+    const movimentosCentral = Object.entries(deduzir).map(([pid, qtd]) => ({
+      id: pid,
+      quantidade: qtd,
+    }));
+    await executarMovimentacaoAtomicaComReafirmacao({
+      store,
+      prefix: "produto:",
+      operacao: "saida",
+      movimentos: movimentosCentral,
+      actor,
+      auditMeta: {
+        type: "movimentacao",
+        movimento: "saida",
+        quantidade: totalQtdSolicitacao,
+        justificativa: `Envio de solicitação (${id}) para a unidade ${unidadeNomeDestino}`,
+        itens: itensAuditCentral,
+      },
+      scope: "matriz",
+    });
 
-    const paraSalvarUnidadeMap = new Map<string, any>();
+    const porUnidadeId = new Map<string, { id: string; quantidade: number; produtoPatch: Record<string, unknown> }>();
     for (const sel of lotesValidados) {
       const origem = produtosPorId.get(sel.produtoId);
-      const existente = mapUn.get(String(origem?.id || ''));
-      const qtd = sel.quantidade;
-      const novo = existente
-        ? {
-            ...existente,
-            qtdDisponivel: Number(((Number(existente?.qtdDisponivel || 0) || 0) + qtd).toFixed(4)),
-          }
-        : { ...origem, qtdDisponivel: Number(qtd.toFixed(4)), qtdReservada: 0 };
-      mapUn.set(String(novo.id || ''), novo);
-      paraSalvarUnidadeMap.set(String(novo.id || ''), novo);
+      const itemId = String(origem?.id || sel.produtoId).trim();
+      const prev = porUnidadeId.get(itemId);
+      const qtd = Number(sel.quantidade || 0) || 0;
+      const { qtdDisponivel: _qtdDisp, ...origemPatch } = (origem || {}) as Record<string, unknown>;
+      porUnidadeId.set(itemId, {
+        id: itemId,
+        quantidade: Number((((prev?.quantidade || 0) + qtd)).toFixed(4)),
+        produtoPatch: { ...origemPatch, id: itemId, qtdReservada: 0 },
+      });
     }
-    await Promise.all(
-      Array.from(paraSalvarUnidadeMap.values()).map((p: any) =>
-        store.set(`${unidadeStockPrefix(unidade)}${p.id}`, p)
-      )
-    );
+
+    const itensAuditUnidade = Array.from(porUnidadeId.values()).map((mov) => {
+      const p = produtosPorId.get(mov.id);
+      return {
+        id: mov.id,
+        codigo: String(p?.codigo || ""),
+        nome: String(p?.nome || ""),
+        classificacao: p?.classificacao,
+        unidade: String(p?.unidade || "UN"),
+        lote: String(p?.lote || ""),
+        validade: String(p?.validade || ""),
+        quantidade: mov.quantidade,
+      };
+    });
+
+    try {
+      await executarMovimentacaoAtomicaComReafirmacao({
+        store,
+        prefix: unidadeStockPrefix(unidade),
+        operacao: "entrada",
+        movimentos: Array.from(porUnidadeId.values()),
+        actor,
+        auditMeta: {
+          type: "movimentacao",
+          movimento: "entrada",
+          quantidade: totalQtdSolicitacao,
+          justificativa: `Recebimento da solicitação (${id}) enviada pela Matriz`,
+          itens: itensAuditUnidade,
+        },
+        scope: "unidade",
+        unidadeSlug: slug,
+      });
+    } catch (errUnidade) {
+      await executarMovimentacaoAtomicaComReafirmacao({
+        store,
+        prefix: "produto:",
+        operacao: "entrada",
+        movimentos: movimentosCentral,
+        actor,
+        auditMeta: {
+          type: "movimentacao",
+          movimento: "entrada",
+          quantidade: totalQtdSolicitacao,
+          justificativa: `Estorno automático da solicitação (${id}) por falha ao creditar unidade ${unidadeNomeDestino}`,
+          itens: itensAuditCentral,
+        },
+        scope: "matriz",
+      }).catch(() => null);
+      throw errUnidade;
+    }
 
     const atualizado = {
       ...solicitacao,

@@ -1,6 +1,6 @@
 const QUEUE_KEY = 'labstock.estoque.pending-sync.v1';
 
-export type PendingEstoqueSyncKind = 'lote' | 'delete_produto';
+export type PendingEstoqueSyncKind = 'lote' | 'movimentar' | 'delete_produto';
 
 export type PendingEstoqueSync = {
   id: string;

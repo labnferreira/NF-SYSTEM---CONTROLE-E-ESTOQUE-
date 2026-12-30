@@ -33,6 +33,26 @@ export type KvStore = {
     saldoAtual: number;
     produto: Record<string, unknown>;
   } | null>;
+  rpcMovimentarEstoqueLote?: (
+    movimentos: Array<{
+      key: string;
+      operacao: "entrada" | "saida" | "ajuste";
+      quantidade: number;
+      produtoPatch?: Record<string, unknown>;
+    }>,
+  ) => Promise<{
+    ok: boolean;
+    verificado?: boolean;
+    resultados: Array<{
+      key: string;
+      operacao: "entrada" | "saida" | "ajuste";
+      saldoAnterior: number;
+      saldoAtual: number;
+      saldoConfirmado?: number;
+      verificado?: boolean;
+      produto: Record<string, unknown>;
+    }>;
+  } | null>;
 };
 
 export const createKvStore = (opts?: { url?: string; serviceRoleKey?: string }): KvStore => {
@@ -190,6 +210,41 @@ export const createKvStore = (opts?: { url?: string; serviceRoleKey?: string }):
     };
   };
 
+  const rpcMovimentarEstoqueLote = async (
+    movimentos: Array<{
+      key: string;
+      operacao: "entrada" | "saida" | "ajuste";
+      quantidade: number;
+      produtoPatch?: Record<string, unknown>;
+    }>,
+  ) => {
+    const supabase = client();
+    const { data, error } = await supabase.rpc("movimentar_estoque_lote_kv", {
+      p_movimentos: movimentos,
+    });
+    if (error) {
+      const msg = String(error.message || "");
+      const code = String((error as any).code || "");
+      if (code === "42883" || code === "PGRST202" || /could not find the function|does not exist/i.test(msg)) {
+        return null;
+      }
+      throw new Error(msg || "Erro ao executar movimentar_estoque_lote_kv");
+    }
+    return data as {
+      ok: boolean;
+      verificado?: boolean;
+      resultados: Array<{
+        key: string;
+        operacao: "entrada" | "saida" | "ajuste";
+        saldoAnterior: number;
+        saldoAtual: number;
+        saldoConfirmado?: number;
+        verificado?: boolean;
+        produto: Record<string, unknown>;
+      }>;
+    };
+  };
+
   const delByPrefix = async (prefix: string): Promise<number> => {
     const supabase = client();
     const { error, count } = await supabase
@@ -202,7 +257,7 @@ export const createKvStore = (opts?: { url?: string; serviceRoleKey?: string }):
     return count ?? 0;
   };
 
-  return { set, get, del, mset, mget, mdel, getByPrefix, listKeysByPrefix, delByPrefix, rpcMovimentarEstoque };
+  return { set, get, del, mset, mget, mdel, getByPrefix, listKeysByPrefix, delByPrefix, rpcMovimentarEstoque, rpcMovimentarEstoqueLote };
 };
 
 export const createNamespacedKvStore = (base: KvStore, namespace: string): KvStore => {
@@ -225,6 +280,20 @@ export const createNamespacedKvStore = (base: KvStore, namespace: string): KvSto
     rpcMovimentarEstoque: base.rpcMovimentarEstoque
       ? async (key, operacao, quantidade, produtoPatch) =>
           await base.rpcMovimentarEstoque!(withNs(key), operacao, quantidade, produtoPatch)
+      : undefined,
+    rpcMovimentarEstoqueLote: base.rpcMovimentarEstoqueLote
+      ? async (movimentos) => {
+          const res = await base.rpcMovimentarEstoqueLote!(
+            movimentos.map((m) => ({ ...m, key: withNs(m.key) })),
+          );
+          if (!res) return null;
+          return {
+            ...res,
+            resultados: Array.isArray(res.resultados)
+              ? res.resultados.map((r) => ({ ...r, key: stripNs(String(r?.key || "")) }))
+              : [],
+          };
+        }
       : undefined,
   };
 };

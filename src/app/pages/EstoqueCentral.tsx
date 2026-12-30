@@ -555,7 +555,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   const storageKey = isUnidade ? `estoque-unidade-${unidadeSlug}-produtos` : `${STORAGE_KEY}:${matrizStorageScope}`;
   const produtosPath = isUnidade ? `/estoque-unidade/${unidadeSlug}` : '/produtos';
   const produtosLotePath = isUnidade ? `/estoque-unidade/${unidadeSlug}/lote` : '/produtos/lote';
+  const produtosMovimentarPath = isUnidade ? `/estoque-unidade/${unidadeSlug}/movimentar` : '/produtos/movimentar';
   const voltarPath = isUnidade ? `/dashboard-unidade/${unidadeSlug}` : '/app';
+  const [itensBloqueadosIds, setItensBloqueadosIds] = useState<string[]>([]);
+  const movimentacaoLockRef = useRef(false);
   const tituloPagina = isUnidade ? `Estoque da Unidade` : 'Estoque Central';
   const subtituloPagina = isUnidade
     ? `Controle total dos materiais de ${unidadeNome || unidadeSlug || 'unidade'}`
@@ -912,23 +915,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
     try {
       setProcessandoSaida(true);
-      setStatusProcessamentoSaida(`Registrando saída e calculando saldos de ${itensParaProcessar.length} item(ns)...`);
-
-      // 1. Atualizar saldos no estoque central
-      const mapaNovosSaldos = new Map<string, number>();
-      for (const it of itensParaProcessar) {
-        mapaNovosSaldos.set(it.produtoId, it.novaQtdDisponivel);
-      }
-
-      const produtosAnterior = produtos;
-      const novaLista = produtos.map((p) => {
-        if (mapaNovosSaldos.has(p.id)) {
-          return { ...p, qtdDisponivel: Number(mapaNovosSaldos.get(p.id)!) };
-        }
-        return p;
-      });
-
-      setProdutos(novaLista);
+      setStatusProcessamentoSaida(`Bloqueando ${itensParaProcessar.length} item(ns) no estoque atual para baixa...`);
 
       const destinoObj = unidadesLista.find(
         (u) => u.slug === saidaUnidadeDestino || u.id === saidaUnidadeDestino || u.nome === saidaUnidadeDestino,
@@ -946,136 +933,17 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       const motivoRotulo = motivoRotuloMap[saidaMotivo] || saidaMotivo;
 
-      // 2. Se for envio para unidade, atualizar todos os itens no estoque da unidade de destino
-      if (saidaMotivo === 'envio_unidade' && slugUnidadeDestino) {
-        setStatusProcessamentoSaida(`Creditando ${itensParaProcessar.length} item(ns) no estoque de ${nomeUnidadeDestino}...`);
-
-        let estoqueAtualUnidade: Produto[] = [];
-        try {
-          const { data: dataUnidade } = await fetchSupabaseJson<any>(
-            `/estoque-unidade/${encodeURIComponent(slugUnidadeDestino)}`,
-            undefined,
-            { retries: 2 },
-          );
-          estoqueAtualUnidade = Array.isArray(dataUnidade?.produtos) ? dataUnidade.produtos : [];
-        } catch {
-          if (typeof localStorage !== 'undefined') {
-            const localUnidade = localStorage.getItem(`estoque-unidade-${slugUnidadeDestino}-produtos`);
-            if (localUnidade) {
-              try {
-                estoqueAtualUnidade = JSON.parse(localUnidade);
-              } catch { }
-            }
-          }
-        }
-
-        let novoEstoqueUnidade = [...estoqueAtualUnidade];
-        const itensCreditadosMap = new Map<string, Produto>();
-
-        const sanitizarProdutoUnidade = (prod: Produto): Produto => {
-          const { qtdMinima: _qtdMinima, ...rest } = (prod || {}) as any;
-          const idVal =
-            String(rest.id || '').trim() ||
-            criarIdEstoque(String(rest.codigo || ''), String(rest.lote || ''), String(rest.validade || ''));
-          const limpo: any = {
-            ...rest,
-            id: idVal,
-            nome: String(rest.nome || 'Produto sem nome').trim().slice(0, 500),
-            qtdDisponivel: Math.max(0, Number(rest.qtdDisponivel ?? 0) || 0),
-            qtdReservada: Math.max(0, Number(rest.qtdReservada ?? 0) || 0),
-          };
-          for (const numField of ['qtd', 'quantidade', 'qtdPorApresentacao', 'valorUnitario', 'valorTotal']) {
-            if (limpo[numField] === undefined || limpo[numField] === null || limpo[numField] === '') {
-              delete limpo[numField];
-              continue;
-            }
-            const rawStr = String(limpo[numField]).trim().replace(',', '.');
-            const parsed = Number(rawStr);
-            if (!Number.isFinite(parsed) || parsed < 0) {
-              delete limpo[numField];
-            } else {
-              limpo[numField] = parsed;
-            }
-          }
-          return limpo as Produto;
-        };
-
-        for (const it of itensParaProcessar) {
-          const prodBase = it.produto;
-          const indexUnidade = novoEstoqueUnidade.findIndex(
-            (p) =>
-              p.id === prodBase.id ||
-              (p.codigo &&
-                prodBase.codigo &&
-                String(p.codigo).trim().toLowerCase() === String(prodBase.codigo).trim().toLowerCase() &&
-                String(p.lote || '').trim() === String(prodBase.lote || '').trim() &&
-                String(p.validade || '').trim() === String(prodBase.validade || '').trim()),
-          );
-
-          const unApres = Number(((prodBase as any)?.qtdPorApresentacao ?? (prodBase.nfeDetails as any)?.qtdPorApresentacao) || 1);
-          const qtdAdicional = it.isModoDisponivel
-            ? it.quantidade
-            : (unApres > 1 ? Number((it.quantidade / unApres).toFixed(4)) : it.quantidade);
-
-          if (indexUnidade >= 0) {
-            const atualizado = sanitizarProdutoUnidade({
-              ...novoEstoqueUnidade[indexUnidade],
-              qtdDisponivel: Number((Math.max(0, Number(novoEstoqueUnidade[indexUnidade].qtdDisponivel || 0)) + qtdAdicional).toFixed(4)),
-            });
-            novoEstoqueUnidade = novoEstoqueUnidade.map((item, idx) =>
-              idx === indexUnidade ? atualizado : item,
-            );
-            itensCreditadosMap.set(atualizado.id, atualizado);
-          } else {
-            const novoProdutoUnidade = sanitizarProdutoUnidade({
-              ...prodBase,
-              id: prodBase.id || `prod_${Date.now()}_${Math.random()}`,
-              qtdDisponivel: qtdAdicional,
-              qtdReservada: 0,
-            });
-            novoEstoqueUnidade = [...novoEstoqueUnidade, novoProdutoUnidade];
-            itensCreditadosMap.set(novoProdutoUnidade.id, novoProdutoUnidade);
-          }
-        }
-
-        const itensCreditadosUnidade = Array.from(itensCreditadosMap.values());
-        salvarProdutosCacheLocal(`estoque-unidade-${slugUnidadeDestino}-produtos`, novoEstoqueUnidade);
-
-        const resumoItensTexto = itensParaProcessar
-          .map((it) => `${it.produto.nome}: ${it.quantidade} ${it.unidadeExibida}`)
-          .join(' | ');
-
-        try {
-          await fetchSupabaseJson(
-            `/estoque-unidade/${encodeURIComponent(slugUnidadeDestino)}/lote`,
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                produtos: itensCreditadosUnidade,
-                audit: {
-                  type: 'movimentacao',
-                  movimento: 'entrada',
-                  motivo: `Transferência / Envio recebido da Matriz: ${itensParaProcessar.length} item(ns)`,
-                  justificativa: `Recebido da Matriz: ${resumoItensTexto}${saidaObservacao ? ` | Obs: ${saidaObservacao}` : ''}`,
-                  quantidade: itensParaProcessar.reduce((acc, it) => acc + it.quantidade, 0),
-                  unidadeDestino: nomeUnidadeDestino,
-                },
-              }),
-            },
-            { retries: 2, timeoutMs: 30_000 },
-          );
-        } catch (errUnidade: any) {
-          setProdutos(produtosAnterior);
-          throw new Error(
-            errUnidade?.data?.error ||
-            errUnidade?.message ||
-            `Não foi possível creditar o estoque da unidade ${nomeUnidadeDestino}.`,
-          );
-        }
+      // Agrupa a quantidade de baixa por produtoId (em unidades de qtdDisponivel) para movimento atômico com lock
+      const movimentosCentralMap = new Map<string, { id: string; quantidade: number }>();
+      for (const it of itensParaProcessar) {
+        const qtdBaixaEstoque = it.isModoDisponivel ? it.quantidade : it.qtdEmbalagensPrincipal;
+        const prev = movimentosCentralMap.get(it.produtoId);
+        movimentosCentralMap.set(it.produtoId, {
+          id: it.produtoId,
+          quantidade: Number((((prev?.quantidade || 0) + qtdBaixaEstoque)).toFixed(4)),
+        });
       }
-
-      // 3. Registrar auditoria consolidada no estoque central
-      setStatusProcessamentoSaida('Salvando movimentação de baixa no estoque central...');
+      const movimentosCentral = Array.from(movimentosCentralMap.values());
 
       const itensAudit = itensParaProcessar.map((it) => ({
         id: it.produto.id,
@@ -1097,8 +965,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         saidaObservacao ? `Obs: ${saidaObservacao}` : '',
       ].filter(Boolean).join(' | ');
 
-      try {
-        await salvarLote(novaLista, {
+      // 1. Bloqueia os itens no estoque atual, retira atomicamente e reafirma a quantidade no servidor
+      const { resultados: resultadosCentral, listaReafirmada } = await executarMovimentacaoComBloqueioEReafirmacao({
+        operacao: 'saida',
+        movimentos: movimentosCentral,
+        audit: {
           type: 'movimentacao',
           movimento: 'saida',
           produtoId: itensParaProcessar[0].produto.id,
@@ -1107,23 +978,126 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           quantidadeAtual: itensParaProcessar[0].novoSaldoCalculado,
           justificativa: justificativaFormatada,
           itens: itensAudit,
-        });
-      } catch (errSalvarSaida) {
-        setProdutos(produtosAnterior);
-        throw errSalvarSaida;
+        },
+        onStatus: (msg) => setStatusProcessamentoSaida(msg),
+      });
+
+      const resultadosCentralPorId = new Map(resultadosCentral.map((r) => [r.id, r]));
+
+      // 2. Se for envio para unidade, credita atomicamente no estoque da unidade de destino com bloqueio e reafirmação
+      if (saidaMotivo === 'envio_unidade' && slugUnidadeDestino) {
+        setStatusProcessamentoSaida(`Bloqueando e creditando ${itensParaProcessar.length} item(ns) no estoque de ${nomeUnidadeDestino}...`);
+
+        const sanitizarPatchUnidade = (prod: Produto): Record<string, unknown> => {
+          const { qtdMinima: _qtdMinima, qtdDisponivel: _qtdDisponivel, ...rest } = (prod || {}) as any;
+          const idVal =
+            String(rest.id || '').trim() ||
+            criarIdEstoque(String(rest.codigo || ''), String(rest.lote || ''), String(rest.validade || ''));
+          const limpo: any = {
+            ...rest,
+            id: idVal,
+            nome: String(rest.nome || 'Produto sem nome').trim().slice(0, 500),
+            qtdReservada: Math.max(0, Number(rest.qtdReservada ?? 0) || 0),
+          };
+          for (const numField of ['qtd', 'quantidade', 'qtdPorApresentacao', 'valorUnitario', 'valorTotal']) {
+            if (limpo[numField] === undefined || limpo[numField] === null || limpo[numField] === '') {
+              delete limpo[numField];
+              continue;
+            }
+            const rawStr = String(limpo[numField]).trim().replace(',', '.');
+            const parsed = Number(rawStr);
+            if (!Number.isFinite(parsed) || parsed < 0) {
+              delete limpo[numField];
+            } else {
+              limpo[numField] = parsed;
+            }
+          }
+          return limpo;
+        };
+
+        const movimentosUnidadeMap = new Map<string, { id: string; quantidade: number; produtoPatch: Record<string, unknown> }>();
+        for (const it of itensParaProcessar) {
+          const prodBase = it.produto;
+          const unApres = Number(((prodBase as any)?.qtdPorApresentacao ?? (prodBase.nfeDetails as any)?.qtdPorApresentacao) || 1);
+          const qtdAdicional = it.isModoDisponivel
+            ? it.quantidade
+            : (unApres > 1 ? Number((it.quantidade / unApres).toFixed(4)) : it.quantidade);
+          const prev = movimentosUnidadeMap.get(prodBase.id);
+          movimentosUnidadeMap.set(prodBase.id, {
+            id: prodBase.id,
+            quantidade: Number((((prev?.quantidade || 0) + qtdAdicional)).toFixed(4)),
+            produtoPatch: sanitizarPatchUnidade(prodBase),
+          });
+        }
+
+        const resumoItensTexto = itensParaProcessar
+          .map((it) => `${it.produto.nome}: ${it.quantidade} ${it.unidadeExibida}`)
+          .join(' | ');
+
+        try {
+          await executarMovimentacaoComBloqueioEReafirmacao({
+            operacao: 'entrada',
+            movimentos: Array.from(movimentosUnidadeMap.values()),
+            pathMovimentar: `/estoque-unidade/${encodeURIComponent(slugUnidadeDestino)}/movimentar`,
+            pathProdutosConsulta: `/estoque-unidade/${encodeURIComponent(slugUnidadeDestino)}`,
+            atualizarEstadoLocal: false,
+            audit: {
+              type: 'movimentacao',
+              movimento: 'entrada',
+              motivo: `Transferência / Envio recebido da Matriz: ${itensParaProcessar.length} item(ns)`,
+              justificativa: `Recebido da Matriz: ${resumoItensTexto}${saidaObservacao ? ` | Obs: ${saidaObservacao}` : ''}`,
+              quantidade: itensParaProcessar.reduce((acc, it) => acc + it.quantidade, 0),
+              unidadeDestino: nomeUnidadeDestino,
+            },
+            onStatus: (msg) => setStatusProcessamentoSaida(msg),
+          });
+        } catch (errUnidade: any) {
+          // Compensa a baixa no estoque central caso o crédito na unidade falhe
+          await executarMovimentacaoComBloqueioEReafirmacao({
+            operacao: 'entrada',
+            movimentos: movimentosCentral,
+            audit: {
+              type: 'movimentacao',
+              movimento: 'entrada',
+              justificativa: `Estorno automático: falha ao creditar unidade ${nomeUnidadeDestino}`,
+            },
+          }).catch(() => null);
+          throw new Error(
+            errUnidade?.data?.error ||
+            errUnidade?.message ||
+            `Não foi possível creditar o estoque da unidade ${nomeUnidadeDestino}.`,
+          );
+        }
       }
 
-      setStatusProcessamentoSaida('Finalizando...');
-      await new Promise((r) => setTimeout(r, 600));
+      const itensConfirmadosAudit = itensAudit.map((it) => {
+        const res = resultadosCentralPorId.get(it.id);
+        if (!res) return it;
+        const origItem = itensParaProcessar.find((p) => p.produto.id === it.id);
+        if (origItem && !origItem.isModoDisponivel && origItem.porApres > 1) {
+          return {
+            ...it,
+            quantidadeAnterior: Math.round(res.saldoAnterior * origItem.porApres),
+            quantidadeAtual: Math.round(res.saldoAtual * origItem.porApres),
+          };
+        }
+        return {
+          ...it,
+          quantidadeAnterior: res.saldoAnterior,
+          quantidadeAtual: res.saldoAtual,
+        };
+      });
+
+      setStatusProcessamentoSaida('Reafirmando saldos e finalizando...');
+      await carregarHistorico();
 
       const qtdTotalBaixada = itensParaProcessar.reduce((acc, it) => acc + it.quantidade, 0);
 
       setItensSaidaLote([]);
       setSaidaEtapa('edicao');
-      setProdutos(novaLista);
-      // Atualiza produtos e histórico sem recarregar a página bruscamente
-      await carregarProdutos();
-      await carregarHistorico();
+      if (listaReafirmada.length > 0) {
+        setProdutos(listaReafirmada);
+      }
       // Posiciona e atualiza a visão do sistema para o estoque imediatamente
       setEstoqueBuscado(true);
       trocarAba('estoque');
@@ -1140,8 +1114,10 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       setModal(null);
       setProcessandoSaida(false);
 
+      const primeiroConfirmado = itensConfirmadosAudit[0];
+
       setModalConfirmacaoSaida({
-        itens: itensAudit,
+        itens: itensConfirmadosAudit,
         produto: {
           id: itensParaProcessar[0].produto.id,
           codigo: itensParaProcessar[0].produto.codigo,
@@ -1152,8 +1128,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
           unidade: itensParaProcessar[0].unidadeExibida,
         },
         quantidadeBaixada: qtdTotalBaixada,
-        quantidadeAnterior: itensParaProcessar[0].maxDisponivel,
-        quantidadeAtual: itensParaProcessar[0].novoSaldoCalculado,
+        quantidadeAnterior: primeiroConfirmado?.quantidadeAnterior ?? itensParaProcessar[0].maxDisponivel,
+        quantidadeAtual: primeiroConfirmado?.quantidadeAtual ?? itensParaProcessar[0].novoSaldoCalculado,
         motivoRotulo,
         unidadeDestinoNome: nomeUnidadeDestino,
         observacao: saidaObservacao,
@@ -1162,7 +1138,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     } catch (err: any) {
       console.error('[salvarSaidaEstoque] Erro:', err);
       setProcessandoSaida(false);
-      setSaidaMensagemErro(err?.message || 'Erro ao registrar a saída no estoque. Tente novamente.');
+      setSaidaMensagemErro(err?.data?.error || err?.message || 'Erro ao registrar a saída no estoque. Tente novamente.');
     }
   };
 
@@ -1202,6 +1178,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       nome: string;
       classificacao?: string;
       quantidade: number;
+      quantidadeAnterior?: number;
+      quantidadeAtual?: number;
       unidade: string;
       lote: string;
       validade: string;
@@ -1219,6 +1197,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       nome: string;
       classificacao?: string;
       quantidade: number;
+      quantidadeAnterior?: number;
+      quantidadeAtual?: number;
       unidade: string;
       lote: string;
       validade: string;
@@ -1312,7 +1292,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     method,
     body,
   }: {
-    kind: 'lote' | 'delete_produto';
+    kind: 'lote' | 'movimentar' | 'delete_produto';
     requestPath: string;
     method: 'POST' | 'DELETE';
     body?: unknown;
@@ -1505,7 +1485,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     const key = `${isUnidade ? 'u' : 'm'}:${unidadeSlug || ''}`;
     if (historicoCarregadoKeyRef.current === key) return;
     historicoCarregadoKeyRef.current = key;
-    carregarHistorico();
+    void Promise.allSettled([carregarProdutos(), carregarHistorico()]);
   }, [abaAtiva, isUnidade, unidadeSlug]);
 
   useEffect(() => {
@@ -1763,7 +1743,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     setHistoricoBuscado(true);
     setBuscandoHistorico(true);
     try {
-      await carregarHistorico();
+      await Promise.allSettled([carregarProdutos(), carregarHistorico()]);
     } finally {
       setBuscandoHistorico(false);
     }
@@ -2722,44 +2702,227 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     }
   };
 
+  const executarMovimentacaoComBloqueioEReafirmacao = async (params: {
+    operacao: 'entrada' | 'saida' | 'ajuste';
+    movimentos: Array<{
+      id: string;
+      operacao?: 'entrada' | 'saida' | 'ajuste';
+      quantidade: number;
+      produtoPatch?: Record<string, unknown>;
+    }>;
+    audit: EstoqueHistoricoAuditPayload;
+    pathMovimentar?: string;
+    pathProdutosConsulta?: string;
+    atualizarEstadoLocal?: boolean;
+    onStatus?: (msg: string) => void;
+  }): Promise<{
+    resultados: Array<{
+      id: string;
+      saldoAnterior: number;
+      saldoAtual: number;
+      saldoConfirmado: number;
+      verificado: boolean;
+      produto: Produto;
+    }>;
+    listaReafirmada: Produto[];
+    offline?: boolean;
+  }> => {
+    const {
+      operacao,
+      movimentos,
+      audit,
+      pathMovimentar = produtosMovimentarPath,
+      pathProdutosConsulta = produtosPath,
+      atualizarEstadoLocal = true,
+      onStatus,
+    } = params;
+
+    if (movimentacaoLockRef.current) {
+      throw new Error('Já existe uma movimentação de estoque em andamento. Aguarde a conclusão para evitar divergências.');
+    }
+
+    const idsAlvo = Array.from(new Set(movimentos.map((m) => String(m.id || '').trim()).filter(Boolean)));
+    movimentacaoLockRef.current = true;
+    setItensBloqueadosIds((prev) => Array.from(new Set([...prev, ...idsAlvo])));
+
+    try {
+      const requestBody = {
+        operacao,
+        movimentos,
+        audit,
+      };
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        enqueueSyncRequest({
+          kind: 'movimentar',
+          requestPath: pathMovimentar,
+          method: 'POST',
+          body: requestBody,
+        });
+        return {
+          resultados: [],
+          listaReafirmada: produtos,
+          offline: true,
+        };
+      }
+
+      onStatus?.('Bloqueando itens no estoque atual e executando movimentação no servidor...');
+
+      const { data } = await fetchSupabaseJson<any>(
+        pathMovimentar,
+        {
+          method: 'POST',
+          body: JSON.stringify(requestBody),
+        },
+        { retries: 1, timeoutMs: 30_000 },
+      );
+
+      if (!data?.ok || !Array.isArray(data?.resultados) || data.resultados.length === 0) {
+        throw new Error(data?.error || 'O servidor não confirmou os saldos movimentados.');
+      }
+
+      const resultados = (data.resultados as any[]).map((r) => ({
+        id: String(r?.id || '').trim(),
+        saldoAnterior: Number(r?.saldoAnterior ?? 0),
+        saldoAtual: Number(r?.saldoAtual ?? 0),
+        saldoConfirmado: Number(r?.saldoConfirmado ?? r?.saldoAtual ?? 0),
+        verificado: Boolean(r?.verificado ?? data?.verificado ?? true),
+        produto: r?.produto as Produto,
+      }));
+
+      for (const r of resultados) {
+        if (!r.verificado || Math.abs(r.saldoConfirmado - r.saldoAtual) > 0.0001) {
+          throw new Error(
+            `Divergência detectada ao confirmar o saldo de "${r.produto?.nome || r.id}" (esperado: ${r.saldoAtual}, confirmado: ${r.saldoConfirmado}).`,
+          );
+        }
+      }
+
+      onStatus?.('Reafirmando quantidades diretamente no estoque atual...');
+
+      let listaReafirmada: Produto[] = [];
+      try {
+        const { data: latestData } = await fetchSupabaseJson<any>(
+          pathProdutosConsulta,
+          undefined,
+          { retries: 1, timeoutMs: 20_000 },
+        );
+        if (Array.isArray(latestData?.produtos)) {
+          listaReafirmada = latestData.produtos.filter((p: any) => p && p.id);
+        }
+      } catch {
+        listaReafirmada = [];
+      }
+
+      if (listaReafirmada.length > 0) {
+        const livePorId = new Map<string, Produto>(listaReafirmada.map((p) => [p.id, p]));
+        for (const res of resultados) {
+          const prodLive = livePorId.get(res.id);
+          if (!prodLive) {
+            throw new Error(
+              `Falha ao reafirmar "${res.produto?.nome || res.id}" no estoque atual: item não encontrado após gravação.`,
+            );
+          }
+          const saldoLive = Number(prodLive.qtdDisponivel ?? NaN);
+          if (!Number.isFinite(saldoLive) || Math.abs(saldoLive - res.saldoAtual) > 0.0001) {
+            throw new Error(
+              `Divergência ao reafirmar "${prodLive.nome || res.id}" no estoque atual (esperado: ${res.saldoAtual}, encontrado: ${saldoLive}).`,
+            );
+          }
+        }
+      } else if (atualizarEstadoLocal) {
+        const mapaConfirmados = new Map<string, Produto>();
+        for (const res of resultados) {
+          if (res.produto && res.produto.id) {
+            mapaConfirmados.set(res.id, { ...res.produto, qtdDisponivel: res.saldoAtual });
+          }
+        }
+        const vistos = new Set<string>();
+        listaReafirmada = produtos.map((p) => {
+          if (mapaConfirmados.has(p.id)) {
+            vistos.add(p.id);
+            return mapaConfirmados.get(p.id)!;
+          }
+          return p;
+        });
+        for (const [id, prod] of mapaConfirmados.entries()) {
+          if (!vistos.has(id)) listaReafirmada.push(prod);
+        }
+      }
+
+      if (atualizarEstadoLocal && listaReafirmada.length > 0) {
+        setProdutos(listaReafirmada);
+        salvarProdutosCacheLocal(storageKey, listaReafirmada);
+      }
+
+      clearPendingEstoqueSyncKind(queueScope, 'movimentar', unidadeSlug);
+      refreshPendingSyncCount();
+      setServerStatus('online');
+
+      if (atualizarEstadoLocal && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('produtos_estoque_atualizado'));
+        window.dispatchEvent(new CustomEvent('estoque_atualizado'));
+      }
+
+      return { resultados, listaReafirmada };
+    } finally {
+      movimentacaoLockRef.current = false;
+      setItensBloqueadosIds((prev) => prev.filter((id) => !idsAlvo.includes(id)));
+    }
+  };
+
   const salvarMovimentacao = async () => {
     const prod = produtos.find(p => p.codigo === movCodigo || p.id === movCodigo);
     if (!prod) return;
 
-    let novaQtd = prod.qtdDisponivel;
-    if (movTipo === 'entrada') novaQtd += movQtd;
-    if (movTipo === 'saida') novaQtd -= movQtd;
-    if (movTipo === 'ajuste') novaQtd = movQtd;
-    if (novaQtd < 0) novaQtd = 0;
-
-    const atualizado: Produto = { ...prod, qtdDisponivel: novaQtd };
-    const novaLista = produtos.map(p => p.id === atualizado.id ? atualizado : p);
-    setProdutos(novaLista);
-    await salvarLote(novaLista, {
-      type: 'movimentacao',
-      movimento: movTipo,
-      produtoId: atualizado.id,
-      quantidade: movQtd,
-      quantidadeAnterior: prod.qtdDisponivel,
-      quantidadeAtual: novaQtd,
-      justificativa: movJustificativa,
-      itens: [
-        {
-          id: atualizado.id,
-          codigo: atualizado.codigo,
-          nome: atualizado.nome,
-          classificacao: atualizado.classificacao,
+    try {
+      await executarMovimentacaoComBloqueioEReafirmacao({
+        operacao: movTipo,
+        movimentos: [
+          {
+            id: prod.id,
+            quantidade: movQtd,
+          },
+        ],
+        audit: {
+          type: 'movimentacao',
+          movimento: movTipo,
+          produtoId: prod.id,
           quantidade: movQtd,
           quantidadeAnterior: prod.qtdDisponivel,
-          quantidadeAtual: novaQtd,
-          unidade: atualizado.unidade,
-          lote: atualizado.lote,
-          validade: atualizado.validade,
+          quantidadeAtual:
+            movTipo === 'entrada'
+              ? prod.qtdDisponivel + movQtd
+              : movTipo === 'saida'
+                ? Math.max(0, prod.qtdDisponivel - movQtd)
+                : movQtd,
+          justificativa: movJustificativa,
+          itens: [
+            {
+              id: prod.id,
+              codigo: prod.codigo,
+              nome: prod.nome,
+              classificacao: prod.classificacao,
+              quantidade: movQtd,
+              quantidadeAnterior: prod.qtdDisponivel,
+              quantidadeAtual:
+                movTipo === 'entrada'
+                  ? prod.qtdDisponivel + movQtd
+                  : movTipo === 'saida'
+                    ? Math.max(0, prod.qtdDisponivel - movQtd)
+                    : movQtd,
+              unidade: prod.unidade,
+              lote: prod.lote,
+              validade: prod.validade,
+            },
+          ],
         },
-      ],
-    });
-    setModal(null);
-    recarregarPaginaAposMudanca();
+      });
+      setModal(null);
+      await carregarHistorico();
+    } catch (err: any) {
+      alert(err?.data?.error || err?.message || 'Não foi possível registrar a movimentação.');
+    }
   };
 
   const handleClassificacaoRenomeada = async (antigoNome: string, novoNome: string) => {
@@ -3652,11 +3815,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
 
       // 1. Ativar tela de carregamento
       setProcessandoEntrada(true);
-      setStatusProcessamentoEntrada('Validando dados e preparando entrada...');
+      setStatusProcessamentoEntrada('Bloqueando os itens no estoque atual e preparando entrada...');
 
       const itensFaltantesPedido = conferenciaPedidoSelecionado?.itensFaltantes || [];
 
-      // 2. Buscar base mais recente do servidor antes de mesclar (evita sobrescrever entradas/saídas concorrentes)
+      // 2. Consultar base atual do servidor apenas para mapear IDs existentes (sem sobrescrever saldos concorrentes)
       let baseProdutosAtual: Produto[] = [...produtos];
       if (typeof navigator === 'undefined' || navigator.onLine) {
         try {
@@ -3672,16 +3835,18 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         }
       }
 
-      let novaListaProdutos = [...baseProdutosAtual];
       let novos = 0;
       let somados = 0;
       let valorTotalEntrada = 0;
+      const movimentosPorId = new Map<string, { id: string; quantidade: number; produtoPatch: Record<string, unknown> }>();
       const itensResumo: Array<{
         id: string;
         codigo: string;
         nome: string;
         classificacao?: string;
         quantidade: number;
+        quantidadeAnterior?: number;
+        quantidadeAtual?: number;
         unidade: string;
         lote: string;
         validade: string;
@@ -3692,7 +3857,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         const validadeEntradaRaw = String(produtoLeitura.validade || produtoLeitura.dVal || '').trim();
         const validadeEntrada = normalizarValidade(validadeEntradaRaw) || validadeEntradaRaw;
         const idEntrada = criarIdEstoque(String(produtoLeitura.codigo || ''), loteEntrada, validadeEntrada);
-        const index = novaListaProdutos.findIndex(p =>
+        const produtoExistente = baseProdutosAtual.find(p =>
           p.id === idEntrada ||
           (
             normalizarTexto(p.codigo) === normalizarTexto(produtoLeitura.codigo) &&
@@ -3705,47 +3870,44 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         const qtdItem = Number(produtoLeitura.quantidade || produtoLeitura.qCom || 1) || 1;
         const vTot = valorUnit > 0 && qtdItem > 0 ? Math.round(qtdItem * valorUnit * 100) / 100 : (Number(produtoLeitura.valorTotal ?? produtoLeitura.vProd ?? 0) || 0);
         valorTotalEntrada += vTot;
-        let idRegistrado = idEntrada;
+        const idRegistrado = produtoExistente ? produtoExistente.id : idEntrada;
 
-        if (index !== -1) {
-          somados++;
-          const produtoEstoque = novaListaProdutos[index];
-          idRegistrado = produtoEstoque.id;
-          const saldoAnteriorItem = Number(produtoEstoque.qtdDisponivel ?? 0) || 0;
-          novaListaProdutos[index] = {
-            ...produtoEstoque,
-            qtdDisponivel: Number((saldoAnteriorItem + qtdItem).toFixed(4)),
-            lote: loteEntrada || produtoEstoque.lote,
-            validade: validadeEntrada || produtoEstoque.validade,
-            nfeDetails: produtoLeitura,
-            emitente: emitenteAtual,
-            categoria: produtoLeitura.categoria || produtoEstoque.categoria,
-            classificacao: produtoLeitura.classificacao || produtoEstoque.classificacao,
-            grupoId: produtoLeitura.grupoId || produtoEstoque.grupoId,
-            localizacao: produtoLeitura.localizacao || produtoEstoque.localizacao,
-            fornecedor: produtoLeitura.fornecedor || emitenteAtual?.xNome || produtoEstoque.fornecedor,
-          };
-        } else {
-          novos++;
-          const novoProduto: Produto = {
-            id: idEntrada,
-            codigo: produtoLeitura.codigo,
-            nome: produtoLeitura.nome,
-            categoria: produtoLeitura.categoria || 'Coleta e Laboratório',
-            classificacao: produtoLeitura.classificacao,
-            grupoId: produtoLeitura.grupoId,
-            lote: loteEntrada,
-            localizacao: produtoLeitura.localizacao || '',
-            qtdDisponivel: Number(qtdItem),
-            qtdReservada: 0,
-            validade: validadeEntrada,
-            fornecedor: produtoLeitura.fornecedor || emitenteAtual?.xNome || '',
-            unidade: produtoLeitura.unidade,
-            nfeDetails: produtoLeitura,
-            emitente: emitenteAtual,
-          };
-          novaListaProdutos.push(novoProduto);
-        }
+        const patchItem: Record<string, unknown> = produtoExistente
+          ? {
+              id: idRegistrado,
+              lote: loteEntrada || produtoExistente.lote,
+              validade: validadeEntrada || produtoExistente.validade,
+              nfeDetails: produtoLeitura,
+              emitente: emitenteAtual,
+              categoria: produtoLeitura.categoria || produtoExistente.categoria,
+              classificacao: produtoLeitura.classificacao || produtoExistente.classificacao,
+              grupoId: produtoLeitura.grupoId || produtoExistente.grupoId,
+              localizacao: produtoLeitura.localizacao || produtoExistente.localizacao,
+              fornecedor: produtoLeitura.fornecedor || emitenteAtual?.xNome || produtoExistente.fornecedor,
+            }
+          : {
+              id: idRegistrado,
+              codigo: produtoLeitura.codigo,
+              nome: produtoLeitura.nome,
+              categoria: produtoLeitura.categoria || 'Coleta e Laboratório',
+              classificacao: produtoLeitura.classificacao,
+              grupoId: produtoLeitura.grupoId,
+              lote: loteEntrada,
+              localizacao: produtoLeitura.localizacao || '',
+              qtdReservada: 0,
+              validade: validadeEntrada,
+              fornecedor: produtoLeitura.fornecedor || emitenteAtual?.xNome || '',
+              unidade: produtoLeitura.unidade,
+              nfeDetails: produtoLeitura,
+              emitente: emitenteAtual,
+            };
+
+        const prevMov = movimentosPorId.get(idRegistrado);
+        movimentosPorId.set(idRegistrado, {
+          id: idRegistrado,
+          quantidade: Number((((prevMov?.quantidade || 0) + qtdItem)).toFixed(4)),
+          produtoPatch: patchItem,
+        });
 
         itensResumo.push({
           id: idRegistrado,
@@ -3759,27 +3921,49 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         });
       }
 
-      setStatusProcessamentoEntrada('Atualizando estoque central e persistindo dados...');
-
-      // 3. Salvar todos os produtos de uma vez (persistência na nuvem primeiro para evitar re-render pesado na Main Thread)
-      await salvarLote(novaListaProdutos, {
-        type: 'entrada',
-        totalProdutos: produtosLeitura.length,
-        totalItensConsolidado,
-        fornecedor: emitenteAtual?.xNome,
-        itens: itensResumo.map((item) => ({
-          id: item.id,
-          codigo: item.codigo,
-          nome: item.nome,
-          classificacao: item.classificacao,
-          quantidade: item.quantidade,
-          unidade: item.unidade,
-          lote: item.lote,
-          validade: item.validade,
-        })),
+      // 3. Bloquear os itens, somar atomicamente no servidor e reafirmar as quantidades finais
+      const { resultados: resultadosEntrada, listaReafirmada } = await executarMovimentacaoComBloqueioEReafirmacao({
+        operacao: 'entrada',
+        movimentos: Array.from(movimentosPorId.values()),
+        audit: {
+          type: 'entrada',
+          totalProdutos: produtosLeitura.length,
+          totalItensConsolidado,
+          fornecedor: emitenteAtual?.xNome,
+          itens: itensResumo.map((item) => ({
+            id: item.id,
+            codigo: item.codigo,
+            nome: item.nome,
+            classificacao: item.classificacao,
+            quantidade: item.quantidade,
+            unidade: item.unidade,
+            lote: item.lote,
+            validade: item.validade,
+          })),
+        },
+        onStatus: (msg) => setStatusProcessamentoEntrada(msg),
       });
-      setProdutos(novaListaProdutos);
-      await carregarProdutos();
+
+      const resultadosEntradaPorId = new Map(resultadosEntrada.map((r) => [r.id, r]));
+      const idsContados = new Set<string>();
+      for (const r of resultadosEntrada) {
+        if (idsContados.has(r.id)) continue;
+        idsContados.add(r.id);
+        if (r.saldoAnterior <= 0) novos++;
+        else somados++;
+      }
+
+      const itensResumoConfirmados = itensResumo.map((it) => {
+        const res = resultadosEntradaPorId.get(it.id);
+        if (!res) return it;
+        return {
+          ...it,
+          quantidadeAnterior: res.saldoAnterior,
+          quantidadeAtual: res.saldoAtual,
+        };
+      });
+
+      const novaListaProdutos = listaReafirmada.length > 0 ? listaReafirmada : produtos;
       await carregarHistorico();
 
       // 4. Salvar o documento separadamente
@@ -3872,7 +4056,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         .map((p) => p.id);
       setProdutosDestaqueIds(idsEntrada);
 
-      // 6. Abrir tela de confirmação de entrada
+      // 6. Abrir tela de confirmação de entrada com os saldos reafirmados
       setModalConfirmacaoEntrada({
         totalProdutos: qtdProdutosProcessados,
         totalItensConsolidado,
@@ -3881,7 +4065,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         fornecedor: fornecedorNome,
         valorTotal: valorTotalEntrada,
         mensagemPendencia,
-        itens: itensResumo,
+        itens: itensResumoConfirmados,
       });
     } catch (err: any) {
       console.error('[finalizarEntrada] Erro:', err);
@@ -4090,11 +4274,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
   }, [produtosDestaqueIds, filtroEntradaReferencia]);
 
   const divergenciasPorEvento = useMemo(() => {
-    if (abaAtiva !== 'historico' || historico.length === 0) {
+    if (abaAtiva !== 'historico' || historico.length === 0 || (atualizandoServidor && produtos.length === 0)) {
       return new Map<string, number>();
     }
     return mapearDivergenciasPorEvento(historico, produtos);
-  }, [abaAtiva, historico, produtos]);
+  }, [abaAtiva, historico, produtos, atualizandoServidor]);
 
   const filtrosAtivos =
     Boolean(searchEfetiva.trim()) ||
@@ -4916,7 +5100,11 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             <div className="flex items-center gap-3">
               {canManageStock ? (
                 <>
-                  <button onClick={() => { setProdutosLeitura([]); setModal('leitura-codigo'); }} className="flex items-center gap-2 px-4 py-2 bg-[#4169E1] hover:bg-[#3558C8] text-white rounded-lg text-sm font-medium transition shadow-sm">
+                  <button
+                    onClick={() => { setProdutosLeitura([]); setModal('leitura-codigo'); }}
+                    disabled={itensBloqueadosIds.length > 0}
+                    className="flex items-center gap-2 px-4 py-2 bg-[#4169E1] hover:bg-[#3558C8] disabled:opacity-50 text-white rounded-lg text-sm font-medium transition shadow-sm"
+                  >
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
                     </svg>
@@ -4924,7 +5112,8 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                   </button>
                   <button
                     onClick={() => abrirModalSaida()}
-                    className="flex items-center gap-2 px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] text-white rounded-lg text-sm font-medium transition shadow-sm"
+                    disabled={itensBloqueadosIds.length > 0}
+                    className="flex items-center gap-2 px-4 py-2 bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 text-white rounded-lg text-sm font-medium transition shadow-sm"
                   >
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
@@ -4942,6 +5131,12 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
         </header>
 
         <main className="p-6 max-w-7xl mx-auto space-y-6">
+          {itensBloqueadosIds.length > 0 ? (
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-xs font-medium text-indigo-900 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse" />
+              <span>Bloqueando {itensBloqueadosIds.length} item(ns) no estoque atual durante a movimentação para evitar divergências...</span>
+            </div>
+          ) : null}
           {serverStatus !== 'online' || pendingSyncCount > 0 ? (
             <div
               className={`rounded-2xl border px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 ${serverStatus === 'offline'
@@ -9039,9 +9234,15 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                             {it.validade && <span>Val: <strong className="text-gray-600">{it.validade}</strong></span>}
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <span className="font-bold text-gray-900 text-sm">{it.quantidade}</span>
-                          <span className="text-gray-400 text-[11px] ml-1">{it.unidade}</span>
+                        <div className="text-right shrink-0 flex items-center gap-3">
+                          {it.quantidadeAtual !== undefined && (
+                            <span className="text-xs text-gray-500">
+                              {it.quantidadeAnterior ?? 0} ➔ <strong className="text-emerald-700">{it.quantidadeAtual}</strong> {it.unidade}
+                            </span>
+                          )}
+                          <span className="font-bold text-emerald-700 text-sm">
+                            +{it.quantidade} <span className="text-gray-400 text-[11px] font-normal">{it.unidade}</span>
+                          </span>
                         </div>
                       </div>
                     ))}
@@ -9054,7 +9255,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             <div className="px-6 py-4 bg-[#F8FAFC] border-t border-[#E5E8F0] flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl font-medium">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span>Dados integrados no sistema</span>
+                <span>Quantidades reafirmadas no estoque</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -9287,7 +9488,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             <div className="px-6 py-4 bg-[#F8FAFC] border-t border-[#E5E8F0] flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl font-medium">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span>Baixa registrada no sistema</span>
+                <span>Quantidades baixadas e reafirmadas no estoque</span>
               </div>
               <div className="flex items-center gap-2">
                 <button

@@ -12,7 +12,7 @@ import {
 } from '../types/coleta';
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { listarUsuariosEquipe } from '../utils/equipeApi';
-import { amostrasListEvents, amostrasListUnits } from '../utils/amostrasApi';
+import { amostrasCreateBatch, amostrasListEvents, amostrasListUnits } from '../utils/amostrasApi';
 import { buildAuthHeaders } from '../utils/requestAuth';
 import { getSession } from '../utils/session';
 
@@ -1421,6 +1421,7 @@ export const confirmarBipagemLote = (
   if (indicesColetasAlteradas.size > 0) {
     if (!isTestEnv() && typeof fetch === 'function') {
       void salvarItensIndividuaisSupabase(coletasAtualizadas);
+      void sincronizarConfirmacoesTriagemParaAmostras(coletasAtualizadas);
     }
     salvarColetas(todas);
   }
@@ -1581,6 +1582,7 @@ export const aplicarDecisaoAmostrasNaoColetadas = (
   if (indicesAlterados.size > 0) {
     if (!isTestEnv() && typeof fetch === 'function') {
       void salvarItensIndividuaisSupabase(coletasAtualizadas);
+      void sincronizarConfirmacoesTriagemParaAmostras(coletasAtualizadas);
     }
     salvarColetas(todas);
   }
@@ -2373,6 +2375,18 @@ export const sincronizarLotesAmostrasParaTriagem = async (
         }
       }
 
+      const coletasParaReconciliarAmostras: ColetaAtendimento[] = [];
+      for (const c of coletasAtuais) {
+        const uNorm = normalizarTextoColeta(c.unidade);
+        if (!uNorm || uNorm === 'mtz' || uNorm === 'matriz') continue;
+        if (c.amostras.some((a) => a.bipadoConfirmacao || (Number(a.bipsConfirmados || 0) > 0))) {
+          coletasParaReconciliarAmostras.push(c);
+        }
+      }
+      if (coletasParaReconciliarAmostras.length > 0) {
+        void sincronizarConfirmacoesTriagemParaAmostras(coletasParaReconciliarAmostras);
+      }
+
       return alterou ? obterColetas() : coletasAtuais;
     } catch (err) {
       console.warn('Erro ao reconciliar lotes de amostras com Triagem de Coleta:', err);
@@ -2383,6 +2397,136 @@ export const sincronizarLotesAmostrasParaTriagem = async (
   })();
 
   return reconciliacaoAmostrasEmAndamento;
+};
+
+const syncConfirmacoesEmAndamento = new Map<string, Promise<void>>();
+
+const converterDataBrParaIso = (dataBr?: string): string => {
+  const limpa = String(dataBr || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(limpa)) return limpa;
+  const match = limpa.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (match) return `${match[3]}-${match[2]}-${match[1]}`;
+  return '';
+};
+
+/**
+ * Sincroniza amostras confirmadas na Triagem (/app/coleta) para a tabela de eventos
+ * de Amostras (/amostras/samples/batch com event_type='received'), garantindo que
+ * o Histórico de Envios e as Unidades exibam exatamente o mesmo status da Triagem.
+ */
+export const sincronizarConfirmacoesTriagemParaAmostras = async (
+  coletasAlvo: ColetaAtendimento[],
+): Promise<void> => {
+  if (isTestEnv() || typeof fetch !== 'function' || !Array.isArray(coletasAlvo) || coletasAlvo.length === 0) {
+    return;
+  }
+
+  const sess = getSession();
+  const role = String(sess?.role || '').trim().toLowerCase();
+  if (role === 'unidade') return;
+
+  const coletasElegiveis = coletasAlvo.filter((c) => {
+    const u = normalizarTextoColeta(c?.unidade);
+    if (!u || u === 'mtz' || u === 'matriz') return false;
+    return Array.isArray(c?.amostras) && c.amostras.some(
+      (a) => a.bipadoConfirmacao || Number(a.bipsConfirmados || 0) > 0,
+    );
+  });
+
+  if (coletasElegiveis.length === 0) return;
+
+  try {
+    const unidades = await amostrasListUnits().catch(() => []);
+    if (!Array.isArray(unidades) || unidades.length === 0) return;
+
+    for (const coleta of coletasElegiveis) {
+      const sendDate = converterDataBrParaIso(coleta.data);
+      if (!sendDate) continue;
+
+      const uNorm = normalizarTextoColeta(coleta.unidade);
+      const unitMatch = unidades.find((u) => {
+        const nameNorm = normalizarTextoColeta(u.name);
+        const codeNorm = normalizarTextoColeta(u.code);
+        const idNorm = normalizarTextoColeta(u.id);
+        return (
+          (nameNorm && nameNorm === uNorm) ||
+          (codeNorm && codeNorm === uNorm) ||
+          (idNorm && idNorm === uNorm) ||
+          gerarCodigoLoteColeta(u.name, sendDate).toLowerCase() === String(coleta.codigo || '').trim().toLowerCase()
+        );
+      });
+      if (!unitMatch?.id) continue;
+
+      const lockKey = `${unitMatch.id}::${sendDate}`;
+      const emCurso = syncConfirmacoesEmAndamento.get(lockKey);
+      if (emCurso) {
+        await emCurso;
+        continue;
+      }
+
+      const tarefa = (async () => {
+        try {
+          const eventos = await amostrasListEvents({
+            unit_id: unitMatch.id,
+            start_date: sendDate,
+            end_date: sendDate,
+          });
+          const listaEventos = Array.isArray(eventos) ? eventos : [];
+          const sentCountMap = new Map<string, number>();
+          const receivedCountMap = new Map<string, number>();
+
+          for (const ev of listaEventos) {
+            const bc = String(ev?.barcode || '').trim().toLowerCase();
+            if (!bc || bc === '__box__') continue;
+            if (ev.event_type === 'sent') {
+              sentCountMap.set(bc, (sentCountMap.get(bc) || 0) + 1);
+            } else if (ev.event_type === 'received') {
+              receivedCountMap.set(bc, (receivedCountMap.get(bc) || 0) + 1);
+            }
+          }
+
+          const barcodesParaEmitir: string[] = [];
+          for (const am of coleta.amostras) {
+            const bcBruto = String(am.codigoBarrasEtiqueta || '').trim();
+            const bcNorm = bcBruto.toLowerCase();
+            if (!bcNorm) continue;
+
+            const totalTubos = Math.max(1, Number(am.quantidadeTubos || 1));
+            const bipsTriagem = am.bipadoConfirmacao
+              ? Math.max(totalTubos, sentCountMap.get(bcNorm) || 0)
+              : Math.max(0, Number(am.bipsConfirmados || 0));
+
+            const jaRecebidos = receivedCountMap.get(bcNorm) || 0;
+            const faltantes = Math.max(0, bipsTriagem - jaRecebidos);
+            for (let i = 0; i < faltantes; i++) {
+              barcodesParaEmitir.push(bcBruto);
+            }
+            if (faltantes > 0) {
+              receivedCountMap.set(bcNorm, jaRecebidos + faltantes);
+            }
+          }
+
+          if (barcodesParaEmitir.length > 0) {
+            await amostrasCreateBatch({
+              unit_id: unitMatch.id,
+              send_date: sendDate,
+              event_type: 'received',
+              barcodes: barcodesParaEmitir,
+            });
+          }
+        } catch (errSync) {
+          console.warn('Erro ao sincronizar confirmações da Triagem para Amostras:', errSync);
+        } finally {
+          syncConfirmacoesEmAndamento.delete(lockKey);
+        }
+      })();
+
+      syncConfirmacoesEmAndamento.set(lockKey, tarefa);
+      await tarefa;
+    }
+  } catch (err) {
+    console.warn('Erro ao sincronizar confirmações da Triagem para Amostras:', err);
+  }
 };
 
 export const sincronizarConfiguracaoColeta = async (

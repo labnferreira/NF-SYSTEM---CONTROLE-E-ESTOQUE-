@@ -11,11 +11,13 @@ import {
   gerarCodigoLoteColeta,
   mesclarListasColetas,
 } from '../../services/coletaService';
+import { setSession } from '../../utils/session';
 
 describe('Integração de Fluxo: Amostras das Unidades -> Triagem de Coletas na Matriz', () => {
   beforeEach(() => {
     limparTodasColetas();
     localStorage.clear();
+    setSession(null);
   });
 
   it('gera o código do lote no padrão unidade + DDMM (ex: Brejinho 11/11 -> bre1111)', () => {
@@ -216,6 +218,30 @@ describe('Integração de Fluxo: Amostras das Unidades -> Triagem de Coletas na 
       expect(screen.getByText('(2/2 etiquetas)')).toBeInTheDocument();
       expect(screen.getByText('100% Confirmado')).toBeInTheDocument();
     });
+  });
+
+  it('bloqueia o Responsável pela Confirmação ao usuário logado no modal de 2ª bipagem sem permitir edição', async () => {
+    setSession({ role: 'tecnico', nome: 'Mariah Silva', email: 'mariah@lab.com' });
+
+    await registrarLoteAmostrasParaColeta({
+      batchId: 'lote_catole_lock',
+      unidadeNome: 'Catolé do Rocha',
+      usuarioNome: 'Enfermeira Beatriz',
+      dataEnvio: '2026-11-11',
+      codigosBarras: ['987654321001'],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/app/coleta?data=2026-11-11']}>
+        <Coleta />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /Conferir/i }));
+
+    expect(await screen.findByText('Responsável pela Confirmação:')).toBeInTheDocument();
+    expect(screen.getByTestId('conferente-logado-nome')).toHaveTextContent('Mariah Silva');
+    expect(screen.queryByPlaceholderText('Nome do conferente')).not.toBeInTheDocument();
   });
 
   it('permite confirmar amostras individualmente pelo botão Confirmar Bip no modal', async () => {

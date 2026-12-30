@@ -91,11 +91,13 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
 
     vi.mocked(unidadesApi.listarUnidades).mockResolvedValue([]);
 
-    vi.mocked(supabaseResilience.fetchSupabaseJson).mockImplementation(async (path: string) => {
+    let produtosServer = [produtoMock1, produtoMock2];
+
+    vi.mocked(supabaseResilience.fetchSupabaseJson).mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/produtos') {
         return {
           data: {
-            produtos: [produtoMock1, produtoMock2],
+            produtos: produtosServer.map((p) => ({ ...p })),
             permissions: { canManageStock: true },
           },
         };
@@ -118,6 +120,28 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
             eventos: [eventoEntradaMock],
           },
         };
+      }
+      if (path === '/produtos/movimentar' && init?.method === 'POST') {
+        const parsed = init.body ? JSON.parse(String(init.body)) : {};
+        const operacao = String(parsed.operacao || '');
+        const resultados = (parsed.movimentos || []).map((m: any) => {
+          const idx = produtosServer.findIndex((p) => p.id === m.id);
+          const saldoAnterior = idx >= 0 ? Number(produtosServer[idx].qtdDisponivel) : 0;
+          const saldoAtual =
+            operacao === 'saida'
+              ? Number(Math.max(0, saldoAnterior - Number(m.quantidade)).toFixed(4))
+              : Number((saldoAnterior + Number(m.quantidade)).toFixed(4));
+          if (idx >= 0) produtosServer[idx] = { ...produtosServer[idx], qtdDisponivel: saldoAtual };
+          return {
+            id: m.id,
+            saldoAnterior,
+            saldoAtual,
+            saldoConfirmado: saldoAtual,
+            verificado: true,
+            produto: produtosServer[idx] || { id: m.id, qtdDisponivel: saldoAtual },
+          };
+        });
+        return { data: { ok: true, verificado: true, resultados } };
       }
       if (path === '/produtos/lote') {
         return { data: { ok: true } };
@@ -236,21 +260,21 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
     const btnConfirmar = await screen.findByRole('button', { name: /Confirmar Saída/i });
     fireEvent.click(btnConfirmar);
 
-    // Deve enviar requisição para /produtos/lote com replace: true
+    // Deve enviar requisição atômica para /produtos/movimentar e reafirmar o saldo
     await waitFor(() => {
       expect(supabaseResilience.fetchSupabaseJson).toHaveBeenCalledWith(
-        '/produtos/lote',
+        '/produtos/movimentar',
         expect.objectContaining({
           method: 'POST',
-          body: expect.stringContaining('"replace":true'),
+          body: expect.stringContaining('"operacao":"saida"'),
         }),
         expect.anything(),
       );
     });
 
-    // Deve exibir tela de comprovante sem tela branca ou reload súbito e com indicador de integração imediata
+    // Deve exibir tela de comprovante sem tela branca ou reload súbito e com indicador de reafirmação imediata
     expect(await screen.findByText('Saída Registrada com Sucesso!')).toBeInTheDocument();
-    expect(screen.getByText('Baixa registrada no sistema')).toBeInTheDocument();
+    expect(screen.getByText('Quantidades baixadas e reafirmadas no estoque')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Concluir e Ver Estoque/i })).toBeInTheDocument();
   });
 
@@ -276,8 +300,8 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
     const btnConfirmar = await screen.findByRole('button', { name: /Confirmar Saída/i });
     fireEvent.click(btnConfirmar);
 
-    // Modal de confirmação abre indicando que os dados já foram integrados no sistema
-    expect(await screen.findByText('Baixa registrada no sistema', {}, { timeout: 4000 })).toBeInTheDocument();
+    // Modal de confirmação abre indicando que os dados já foram integrados e reafirmados no sistema
+    expect(await screen.findByText('Quantidades baixadas e reafirmadas no estoque', {}, { timeout: 4000 })).toBeInTheDocument();
 
     // Fecha clicando no X (SEM clicar no botão "Concluir e Ver Estoque")
     const btnFechar = screen.getByTitle('Fechar');
@@ -288,7 +312,7 @@ describe('EstoqueCentral - Referência de Entrada a partir do Histórico', () =>
       expect(screen.queryByText('Saída Registrada com Sucesso!')).not.toBeInTheDocument();
       expect(screen.getByText('Tubo de Coleta EDTA 4ml')).toBeInTheDocument();
     });
-  });
+  }, 15000);
 
   it('não exibe itens curtos não relacionados ("tr") nem lotes antigos zerados na referência de entrada do histórico', async () => {
     const produtosReais = [

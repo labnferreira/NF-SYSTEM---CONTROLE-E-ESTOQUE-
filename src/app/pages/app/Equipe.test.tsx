@@ -31,6 +31,7 @@ vi.mock('../../utils/session', () => ({
 
 describe('Equipe', () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.clearAllMocks();
     vi.mocked(sessionUtil.getSession).mockReturnValue({
       role: 'gestor',
@@ -296,5 +297,103 @@ describe('Equipe', () => {
         })
       );
     });
+  });
+
+  it('permite cadastrar Técnico de Lab / Aux. Laboratório vinculado à Matriz por padrão', async () => {
+    vi.mocked(matrizConfigApi.buscarMinhaMatrizConfiguracao).mockResolvedValue({
+      organizationalLevels: [
+        'Direção / Sócios-Diretores',
+        'Técnico de Lab / Aux. Laboratório',
+        'Recepcionista',
+      ],
+    } as any);
+
+    vi.mocked(equipeApi.criarUsuarioUnidade).mockResolvedValue({
+      login: '0001',
+      usuario: 'juliana',
+      nome: 'Juliana Silva',
+      unidadeSlug: undefined,
+    });
+
+    render(
+      <MemoryRouter>
+        <Equipe />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Equipe')).toBeInTheDocument();
+
+    const tabCriar = screen.getByRole('tab', { name: /Criar usuário/i });
+    fireEvent.pointerDown(tabCriar);
+    fireEvent.click(tabCriar);
+
+    const inputNome = await screen.findByLabelText(/^Usuário$/i);
+    const inputEmail = screen.getByLabelText(/E-mail válido/i);
+    const selectNivel = screen.getByLabelText(/^Nível$/i);
+    const selectUnidade = screen.getByLabelText(/^Unidade$/i);
+    const inputSenha = screen.getByLabelText(/^Senha$/i);
+    const inputConfirmar = screen.getByLabelText(/^Confirmar senha$/i);
+
+    fireEvent.change(inputNome, { target: { value: 'Juliana Silva' } });
+    fireEvent.change(inputEmail, { target: { value: 'juliana@lab.com' } });
+    fireEvent.change(selectNivel, { target: { value: 'Técnico de Lab / Aux. Laboratório' } });
+
+    expect(
+      screen.queryByText(/Este nível exige vínculo com uma unidade \(não a Matriz\)/i)
+    ).not.toBeInTheDocument();
+
+    const options = Array.from(selectUnidade.querySelectorAll('option')).map((o) => o.value);
+    expect(options).toContain(equipeApi.MATRIZ_UNIDADE_VALUE);
+
+    fireEvent.change(selectUnidade, { target: { value: equipeApi.MATRIZ_UNIDADE_VALUE } });
+    fireEvent.change(inputSenha, { target: { value: 'SenhaForte@123' } });
+    fireEvent.change(inputConfirmar, { target: { value: 'SenhaForte@123' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Criar usuário/i }));
+
+    await waitFor(() => {
+      expect(equipeApi.criarUsuarioUnidade).toHaveBeenCalledWith({
+        unidadeSlug: equipeApi.MATRIZ_UNIDADE_VALUE,
+        nome: 'Juliana Silva',
+        email: 'juliana@lab.com',
+        senha: 'SenhaForte@123',
+        role: 'tecnico',
+        organizationalLevel: 'Técnico de Lab / Aux. Laboratório',
+      });
+    });
+  });
+
+  it('exige unidade e remove Matriz quando Técnico de Lab / Aux. Laboratório está marcado como unicamente de uma unidade', async () => {
+    vi.mocked(matrizConfigApi.buscarMinhaMatrizConfiguracao).mockResolvedValue({
+      organizationalLevels: ['Técnico de Lab / Aux. Laboratório'],
+      organizationalLevelRules: {
+        'técnico de lab / aux. laboratório': { unitOnly: true },
+      },
+    } as any);
+
+    render(
+      <MemoryRouter>
+        <Equipe />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Equipe')).toBeInTheDocument();
+
+    const tabCriar = screen.getByRole('tab', { name: /Criar usuário/i });
+    fireEvent.pointerDown(tabCriar);
+    fireEvent.click(tabCriar);
+
+    const selectNivel = await screen.findByLabelText(/^Nível$/i);
+    const selectUnidade = screen.getByLabelText(/^Unidade$/i);
+
+    fireEvent.change(selectNivel, { target: { value: 'Técnico de Lab / Aux. Laboratório' } });
+
+    expect(
+      screen.getByText(/Este nível exige vínculo com uma unidade \(não a Matriz\)/i)
+    ).toBeInTheDocument();
+
+    const options = Array.from(selectUnidade.querySelectorAll('option')).map((o) => o.value);
+    expect(options).not.toContain(equipeApi.MATRIZ_UNIDADE_VALUE);
+    expect(options).toContain('brejinho');
   });
 });

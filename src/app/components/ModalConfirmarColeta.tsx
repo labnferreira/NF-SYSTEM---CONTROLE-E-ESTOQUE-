@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useId } from 'react';
-import { X, CheckCircle2, Scan, AlertCircle, ArrowRight, UserCheck, FlaskConical, Trash2 } from 'lucide-react';
+import { X, CheckCircle2, Scan, AlertCircle, ArrowRight, UserCheck, FlaskConical, Trash2, Lock } from 'lucide-react';
 import { ColetaAtendimento, ColetaAmostraItem, DecisaoNaoColetadoRecebimento } from '../types/coleta';
 import {
   confirmarBipagemAmostra,
@@ -8,6 +8,7 @@ import {
   obterColetaPorId,
   obterInfoEtiquetaAmostra,
 } from '../services/coletaService';
+import { getSession } from '../utils/session';
 
 type Props = {
   aberto: boolean;
@@ -24,7 +25,8 @@ export default function ModalConfirmarColeta({
   aoAtualizar,
   usuarioLogadoNome = 'Conferente',
 }: Props) {
-  const [conferenteNome, setConferenteNome] = useState(usuarioLogadoNome);
+  const session = getSession();
+  const conferenteNome = String(session?.nome || usuarioLogadoNome || 'Conferente').trim();
   const [coletaAtiva, setColetaAtiva] = useState<ColetaAtendimento | null>(coletaInicial || null);
   const [inputCodigoBarras, setInputCodigoBarras] = useState('');
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
@@ -235,24 +237,20 @@ export default function ModalConfirmarColeta({
 
         {/* Body */}
         <div className="p-5 overflow-y-auto space-y-4 flex-1">
-          {/* Identificação de quem está conferindo */}
+          {/* Identificação fixa e bloqueada ao usuário logado */}
           <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2">
               <UserCheck className="w-4 h-4 text-blue-600 shrink-0" />
-              <label htmlFor={`${baseId}-conf`} className="text-xs font-bold text-blue-900">
+              <span className="text-xs font-bold text-blue-900">
                 Responsável pela Confirmação:
-              </label>
+              </span>
             </div>
-            <div className="w-full sm:w-60">
-              <input
-                id={`${baseId}-conf`}
-                type="text"
-                value={conferenteNome}
-                onChange={(e) => setConferenteNome(e.target.value)}
-                placeholder="Nome do conferente"
-                required
-                className="w-full px-3 py-1.5 text-xs font-semibold bg-white border border-blue-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:outline-none"
-              />
+            <div
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-100/80 text-blue-950 border border-blue-300 rounded-md select-none"
+              title="Vinculado ao usuário logado (não editável)"
+            >
+              <Lock className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+              <span data-testid="conferente-logado-nome">{conferenteNome}</span>
             </div>
           </div>
 

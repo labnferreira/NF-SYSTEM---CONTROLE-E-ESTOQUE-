@@ -1,5 +1,6 @@
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { buildAuthHeaders } from './requestAuth';
+import type { OrganizationalLevelRulesMap } from './organizationalLevels';
 
 const API_BASE = `https://${projectId}.supabase.co/functions/v1/server`;
 
@@ -15,6 +16,7 @@ export type MatrizConfiguracaoResumo = {
   logoUrl?: string;
   createdAt?: string;
   organizationalLevels?: string[];
+  organizationalLevelRules?: OrganizationalLevelRulesMap;
 };
 
 export type MatrizContextoResumo = {
@@ -32,6 +34,7 @@ export type MatrizConfiguracaoPayload = {
   gestorNome: string;
   logoUrl?: string;
   organizationalLevels?: string[];
+  organizationalLevelRules?: OrganizationalLevelRulesMap;
 };
 
 export type AtualizarMinhaSenhaPayload = {

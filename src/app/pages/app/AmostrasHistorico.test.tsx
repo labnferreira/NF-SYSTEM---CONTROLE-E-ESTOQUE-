@@ -2,6 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AmostrasHistorico from './AmostrasHistorico';
+import {
+  confirmarBipagemLote,
+  limparTodasColetas,
+  registrarLoteAmostrasParaColeta,
+} from '../../services/coletaService';
 
 const amostrasMeMock = vi.fn();
 const amostrasListSendDatesMock = vi.fn();
@@ -62,6 +67,8 @@ const renderPage = () =>
 
 describe('AmostrasHistorico', () => {
   beforeEach(() => {
+    localStorage.clear();
+    limparTodasColetas();
     vi.stubGlobal('crypto', { randomUUID: () => 'obs-1' });
     amostrasMeMock.mockReset();
     amostrasListSendDatesMock.mockReset();
@@ -576,5 +583,68 @@ describe('AmostrasHistorico', () => {
     await waitFor(() => {
       expect(screen.getAllByText(/Unidade Teste/i).length).toBeGreaterThan(0);
     });
+  });
+
+  it('reflete automaticamente como Conferido na Tabela de Conferência e no seletor de unidades quando as amostras já foram conferidas na Triagem', async () => {
+    amostrasListSendDatesMock.mockResolvedValue([{ send_date: '2026-12-30', count: 2 }]);
+    amostrasListUnitsMock.mockResolvedValue([
+      { id: 'u-cacimba', name: 'Cacimba de Areia', code: 'cacimba' },
+    ]);
+    // Na tabela de amostras só existem eventos 'sent' (sem eventos 'received' ainda)
+    amostrasListEventsMock.mockResolvedValue([
+      {
+        id: 's1',
+        unit_id: 'u-cacimba',
+        unit_name: 'Cacimba de Areia',
+        barcode: '15788102',
+        event_type: 'sent',
+        send_date: '2026-12-30',
+        user_name: 'Unidade',
+        event_timestamp: '2026-12-30T08:00:00Z',
+        box_status: 'sent|received|boxes:1|ref:2026-12-29',
+      },
+      {
+        id: 's2',
+        unit_id: 'u-cacimba',
+        unit_name: 'Cacimba de Areia',
+        barcode: '15789001',
+        event_type: 'sent',
+        send_date: '2026-12-30',
+        user_name: 'Unidade',
+        event_timestamp: '2026-12-30T08:01:00Z',
+      },
+    ]);
+
+    // Na Triagem (/app/coleta), o lote foi conferido pelo Técnico Roberto
+    await registrarLoteAmostrasParaColeta({
+      unidadeNome: 'Cacimba de Areia',
+      unidadeId: 'u-cacimba',
+      usuarioNome: 'Unidade',
+      dataEnvio: '2026-12-30',
+      codigosBarras: ['15788102', '15789001'],
+    });
+    confirmarBipagemLote(['15788102', '15789001'], 'Técnico Roberto');
+
+    renderPage();
+
+    expect(await screen.findByText('Conferência de Envios')).toBeInTheDocument();
+
+    // Deve exibir 2 Conferido e 0 Pendente (mesmo status da Triagem)
+    expect(await screen.findByText('2 Conferido')).toBeInTheDocument();
+    expect(screen.getByText('0 Pendente')).toBeInTheDocument();
+
+    // As linhas da tabela devem exibir Conferido e o responsável Técnico Roberto
+    const row1 = (await screen.findByText('15788102')).closest('tr');
+    expect(row1).toHaveTextContent('Conferido');
+    expect(row1).toHaveTextContent('Técnico Roberto');
+
+    const row2 = (await screen.findByText('15789001')).closest('tr');
+    expect(row2).toHaveTextContent('Conferido');
+    expect(row2).toHaveTextContent('Técnico Roberto');
+
+    // No seletor de unidades deve aparecer como Conferido (🟢)
+    const options = screen.getAllByRole('option');
+    const optCacimba = options.find((o) => o.textContent?.includes('Cacimba de Areia'));
+    expect(optCacimba?.textContent).toContain('Conferido');
   });
 });
