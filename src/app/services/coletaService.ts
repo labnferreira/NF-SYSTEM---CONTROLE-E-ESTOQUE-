@@ -12,7 +12,7 @@ import {
 } from '../types/coleta';
 import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 import { listarUsuariosEquipe } from '../utils/equipeApi';
-import { amostrasCreateBatch, amostrasListEvents, amostrasListUnits } from '../utils/amostrasApi';
+import { amostrasCreateBatch, amostrasDeleteSample, amostrasListEvents, amostrasListUnits } from '../utils/amostrasApi';
 import { buildAuthHeaders } from '../utils/requestAuth';
 import { getSession } from '../utils/session';
 
@@ -400,7 +400,9 @@ const STORAGE_KEY = 'labstock.coletas.v2';
 const EQUIPE_CACHE_KEY = 'labstock.equipe.usuarios.cache';
 const SUPABASE_KV_URL = `https://${projectId}.supabase.co/rest/v1/kv_store_6f68749b`;
 const SUPABASE_COLETAS_KEY = 'global:rastreabilidade:coletas_v2';
+const SUPABASE_COLETAS_EXCLUIDAS_KEY = 'global:rastreabilidade:coletas_excluidas_v1';
 const SUPABASE_COLETA_ITEM_PREFIX = 'coleta:item:';
+const EXCLUIDAS_STORAGE_KEY = 'labstock.coletas.excluidas.v1';
 
 const isTestEnv = () => {
   try {
@@ -649,6 +651,54 @@ const mesclarRegistrosLoteDuplicados = (
 };
 
 const idsLotesDuplicadosPendentesExclusao = new Set<string>();
+const idsComandasExcluidasSessao = new Set<string>();
+
+const carregarIdsExcluidosLocal = (): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(EXCLUIDAS_STORAGE_KEY);
+    if (!raw) return;
+    const arr = JSON.parse(raw);
+    if (Array.isArray(arr)) {
+      for (const id of arr) {
+        const limpo = String(id || '').trim();
+        if (limpo) idsComandasExcluidasSessao.add(limpo);
+      }
+    }
+  } catch {
+    // ignora
+  }
+};
+
+const salvarIdsExcluidosLocal = (): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const arr = Array.from(idsComandasExcluidasSessao).slice(-1000);
+    localStorage.setItem(EXCLUIDAS_STORAGE_KEY, JSON.stringify(arr));
+  } catch {
+    // ignora
+  }
+};
+
+const registrarIdsExcluidos = (ids: string[]): void => {
+  let alterou = false;
+  for (const id of ids) {
+    const limpo = String(id || '').trim();
+    if (limpo && !idsComandasExcluidasSessao.has(limpo)) {
+      idsComandasExcluidasSessao.add(limpo);
+      alterou = true;
+    }
+  }
+  if (alterou) salvarIdsExcluidosLocal();
+};
+
+carregarIdsExcluidosLocal();
+
+const isComandaExcluidaNaSessao = (c?: Pick<ColetaAtendimento, 'id' | 'codigo' | 'data'> | null): boolean => {
+  if (!c) return false;
+  if (c.id && idsComandasExcluidasSessao.has(c.id)) return true;
+  return false;
+};
 
 export const mesclarListasColetas = (
   remota: ColetaAtendimento[],
@@ -656,10 +706,11 @@ export const mesclarListasColetas = (
 ): ColetaAtendimento[] => {
   const mapaPorId = new Map<string, ColetaAtendimento>();
   for (const item of remota) {
-    if (item?.id) mapaPorId.set(item.id, normalizarColetaAtendimento(item));
+    if (!item?.id || isComandaExcluidaNaSessao(item)) continue;
+    mapaPorId.set(item.id, normalizarColetaAtendimento(item));
   }
   for (const item of local) {
-    if (!item?.id) continue;
+    if (!item?.id || isComandaExcluidaNaSessao(item)) continue;
     const norm = normalizarColetaAtendimento(item);
     const existente = mapaPorId.get(norm.id);
     if (!existente || String(norm.atualizadoEm || '') >= String(existente.atualizadoEm || '')) {
@@ -761,7 +812,7 @@ export const obterColetas = (): ColetaAtendimento[] => {
   }
 
   if (!usandoFallbackMemoriaQuota) {
-    return doLocal;
+    return doLocal.filter((c) => !isComandaExcluidaNaSessao(c));
   }
 
   let daSessao: ColetaAtendimento[] = [];
@@ -775,6 +826,126 @@ export const obterColetas = (): ColetaAtendimento[] => {
     doLocal,
     mesclarListasColetas(daSessao, memoriaColetas || [])
   );
+};
+
+export const excluirColetaComandaAsync = async (
+  coletaOuId: string | ColetaAtendimento
+): Promise<{ sucesso: boolean; mensagem: string; coletaRemovida?: ColetaAtendimento }> => {
+  const idLimpo =
+    typeof coletaOuId === 'string'
+      ? String(coletaOuId || '').trim()
+      : String(coletaOuId?.id || '').trim();
+  if (!idLimpo) {
+    return { sucesso: false, mensagem: 'Identificador da comanda inválido.' };
+  }
+
+  const atuais = obterColetas();
+  const alvo =
+    atuais.find((c) => c.id === idLimpo) ||
+    (typeof coletaOuId === 'object' && coletaOuId ? coletaOuId : undefined);
+  if (!alvo) {
+    return { sucesso: false, mensagem: 'Comanda não encontrada.' };
+  }
+
+  // Registra tombstone local + memória imediatamente
+  registrarIdsExcluidos([idLimpo]);
+
+  const restantes = atuais.filter((c) => c.id !== idLimpo);
+  salvarNoStorageLocalSeguro(restantes);
+  notificarAbasColetas(restantes);
+
+  if (!isTestEnv() && typeof fetch === 'function') {
+    const codigosBarras = Array.from(
+      new Set(
+        (alvo.amostras || [])
+          .map((a) => String(a?.codigoBarrasEtiqueta || '').trim())
+          .filter(Boolean)
+      )
+    );
+
+    const tarefaExclusao = filaEscritaRemota
+      .catch(() => [] as ColetaAtendimento[])
+      .then(async () => {
+        // 1. Executa exclusão definitiva no backend via service_role (apaga coleta:item:*, atualiza global e remove eventos de /amostras)
+        let excluiuNoServidor = false;
+        try {
+          const resServer = await fetch(
+            `https://${projectId}.supabase.co/functions/v1/server/coleta/excluir-comanda`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${publicAnonKey}`,
+                ...buildAuthHeaders(),
+              },
+              body: JSON.stringify({
+                id: idLimpo,
+                codigo: alvo.codigo,
+                data: alvo.data,
+                unidade: alvo.unidade,
+                codigosBarras,
+              }),
+            }
+          );
+          if (resServer.ok) {
+            const payload = await resServer.json().catch(() => ({}));
+            excluiuNoServidor = Boolean(payload?.ok);
+          }
+        } catch (err) {
+          console.warn('Falha ao chamar endpoint de exclusão no servidor:', err);
+        }
+
+        // 2. Fallback REST direto caso o endpoint do servidor não responda
+        if (!excluiuNoServidor) {
+          const idsParaDeletar = new Set<string>([idLimpo]);
+          let listaRemotaFiltrada = restantes;
+          try {
+            const busca = await buscarColetasRemotasPuras();
+            if (busca.ok) {
+              for (const item of busca.itens) {
+                if (item.id === idLimpo) {
+                  idsParaDeletar.add(item.id);
+                }
+              }
+              listaRemotaFiltrada = mesclarListasColetas(
+                busca.itens.filter((item) => !idsParaDeletar.has(item.id) && !isComandaExcluidaNaSessao(item)),
+                restantes
+              );
+            }
+          } catch {
+            // segue com restantes locais
+          }
+
+          await Promise.allSettled(
+            Array.from(idsParaDeletar).map((idDel) => {
+              const key = `${SUPABASE_COLETA_ITEM_PREFIX}${idDel}`;
+              return fetch(`${SUPABASE_KV_URL}?key=eq.${encodeURIComponent(key)}`, {
+                method: 'DELETE',
+                headers: {
+                  Authorization: `Bearer ${publicAnonKey}`,
+                  apikey: publicAnonKey,
+                },
+              });
+            })
+          );
+
+          salvarNoStorageLocalSeguro(listaRemotaFiltrada);
+          await enviarListaParaSupabase(listaRemotaFiltrada);
+        }
+
+        notificarAbasColetas(restantes);
+        return restantes;
+      });
+
+    filaEscritaRemota = tarefaExclusao;
+    await tarefaExclusao;
+  }
+
+  return {
+    sucesso: true,
+    mensagem: `Comanda #${alvo.codigo} (${alvo.totalAmostras} etiqueta(s)) excluída com sucesso.`,
+    coletaRemovida: alvo,
+  };
 };
 
 export const registrarColetasRecebidas = (recebidas: ColetaAtendimento[]): ColetaAtendimento[] => {
@@ -872,8 +1043,9 @@ const buscarColetasRemotasPuras = async (): Promise<ResultadoBuscaRemotaColetas>
   try {
     const urlGlobal = `${SUPABASE_KV_URL}?key=eq.${encodeURIComponent(SUPABASE_COLETAS_KEY)}&select=value`;
     const urlIndividuais = `${SUPABASE_KV_URL}?key=like.${encodeURIComponent(SUPABASE_COLETA_ITEM_PREFIX)}%25&select=value`;
+    const urlExcluidas = `${SUPABASE_KV_URL}?key=eq.${encodeURIComponent(SUPABASE_COLETAS_EXCLUIDAS_KEY)}&select=value`;
 
-    const [resGlobal, resInd] = await Promise.all([
+    const [resGlobal, resInd, resExcluidas] = await Promise.all([
       fetch(urlGlobal, {
         cache: 'no-store',
         headers: {
@@ -888,7 +1060,30 @@ const buscarColetasRemotasPuras = async (): Promise<ResultadoBuscaRemotaColetas>
           apikey: publicAnonKey,
         },
       }).catch(() => null),
+      fetch(urlExcluidas, {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+          apikey: publicAnonKey,
+        },
+      }).catch(() => null),
     ]);
+
+    if (resExcluidas && resExcluidas.ok) {
+      const dataExc = await resExcluidas.json().catch(() => []);
+      if (Array.isArray(dataExc) && dataExc.length > 0 && dataExc[0]?.value) {
+        const rawExc =
+          typeof dataExc[0].value === 'string' ? JSON.parse(dataExc[0].value) : dataExc[0].value;
+        const idsRemotosExcluidos: string[] = Array.isArray(rawExc)
+          ? rawExc
+          : Array.isArray(rawExc?.ids)
+            ? rawExc.ids
+            : [];
+        if (idsRemotosExcluidos.length > 0) {
+          registrarIdsExcluidos(idsRemotosExcluidos);
+        }
+      }
+    }
 
     const globalOk = Boolean(resGlobal?.ok);
     const indOk = Boolean(resInd?.ok);
@@ -1784,7 +1979,7 @@ export const filtrarColetas = (
   });
 };
 
-const normalizarSemAcento = (valor: string) =>
+const normalizarSemAcento = (valor?: string | null) =>
   String(valor || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -1810,6 +2005,7 @@ export const isCargoResponsavelColeta = (organizationalLevel?: string | null): b
 };
 
 export interface UsuarioResponsavelColeta {
+  id?: string;
   nome: string;
   email?: string;
   organizationalLevel?: string;
@@ -2377,7 +2573,7 @@ export const sincronizarLotesAmostrasParaTriagem = async (
 
       const coletasParaReconciliarAmostras: ColetaAtendimento[] = [];
       for (const c of coletasAtuais) {
-        const uNorm = normalizarTextoColeta(c.unidade);
+        const uNorm = normalizarSemAcento(c.unidade);
         if (!uNorm || uNorm === 'mtz' || uNorm === 'matriz') continue;
         if (c.amostras.some((a) => a.bipadoConfirmacao || (Number(a.bipsConfirmados || 0) > 0))) {
           coletasParaReconciliarAmostras.push(c);
@@ -2426,7 +2622,7 @@ export const sincronizarConfirmacoesTriagemParaAmostras = async (
   if (role === 'unidade') return;
 
   const coletasElegiveis = coletasAlvo.filter((c) => {
-    const u = normalizarTextoColeta(c?.unidade);
+    const u = normalizarSemAcento(c?.unidade);
     if (!u || u === 'mtz' || u === 'matriz') return false;
     return Array.isArray(c?.amostras) && c.amostras.some(
       (a) => a.bipadoConfirmacao || Number(a.bipsConfirmados || 0) > 0,
@@ -2443,11 +2639,11 @@ export const sincronizarConfirmacoesTriagemParaAmostras = async (
       const sendDate = converterDataBrParaIso(coleta.data);
       if (!sendDate) continue;
 
-      const uNorm = normalizarTextoColeta(coleta.unidade);
+      const uNorm = normalizarSemAcento(coleta.unidade);
       const unitMatch = unidades.find((u) => {
-        const nameNorm = normalizarTextoColeta(u.name);
-        const codeNorm = normalizarTextoColeta(u.code);
-        const idNorm = normalizarTextoColeta(u.id);
+        const nameNorm = normalizarSemAcento(u.name);
+        const codeNorm = normalizarSemAcento(u.code);
+        const idNorm = normalizarSemAcento(u.id);
         return (
           (nameNorm && nameNorm === uNorm) ||
           (codeNorm && codeNorm === uNorm) ||

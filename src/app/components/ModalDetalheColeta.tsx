@@ -1,4 +1,5 @@
-import { X, CheckCircle2, Clock, Printer } from 'lucide-react';
+import { useState } from 'react';
+import { X, CheckCircle2, Clock, Printer, Trash2, Loader2 } from 'lucide-react';
 import { ColetaAtendimento } from '../types/coleta';
 import { obterInfoEtiquetaAmostra } from '../services/coletaService';
 
@@ -7,6 +8,7 @@ type Props = {
   coleta: ColetaAtendimento | null;
   aoFechar: () => void;
   aoAbrirConferencia: (coleta: ColetaAtendimento) => void;
+  aoExcluir?: (coleta: ColetaAtendimento) => Promise<void> | void;
 };
 
 export default function ModalDetalheColeta({
@@ -14,11 +16,26 @@ export default function ModalDetalheColeta({
   coleta,
   aoFechar,
   aoAbrirConferencia,
+  aoExcluir,
 }: Props) {
+  const [confirmandoExclusao, setConfirmandoExclusao] = useState(false);
+  const [excluindo, setExcluindo] = useState(false);
+
   if (!aberto || !coleta) return null;
 
   const handleImprimir = () => {
     window.print();
+  };
+
+  const handleConfirmarExclusao = async () => {
+    if (!aoExcluir || excluindo) return;
+    setExcluindo(true);
+    try {
+      await aoExcluir(coleta);
+      setConfirmandoExclusao(false);
+    } finally {
+      setExcluindo(false);
+    }
   };
 
   return (
@@ -187,30 +204,72 @@ export default function ModalDetalheColeta({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={handleImprimir}
-            className="px-3 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded text-xs font-medium flex items-center gap-1 transition"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            Imprimir
-          </button>
+        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={aoFechar}
-              className="px-4 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-medium transition"
+              onClick={handleImprimir}
+              className="px-3 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded text-xs font-medium flex items-center gap-1 transition cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Imprimir
+            </button>
+
+            {aoExcluir && !confirmandoExclusao && (
+              <button
+                type="button"
+                onClick={() => setConfirmandoExclusao(true)}
+                className="px-3 py-1.5 border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 rounded text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                title="Excluir esta comanda e suas etiquetas da Triagem"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Excluir Comanda
+              </button>
+            )}
+
+            {aoExcluir && confirmandoExclusao && (
+              <div className="flex items-center gap-1.5 bg-red-50 border border-red-300 rounded-lg px-2.5 py-1">
+                <span className="text-[11px] font-bold text-red-800">Excluir comanda?</span>
+                <button
+                  type="button"
+                  disabled={excluindo}
+                  onClick={() => void handleConfirmarExclusao()}
+                  className="px-2 py-0.5 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  {excluindo && <Loader2 className="w-3 h-3 animate-spin" />}
+                  Confirmar
+                </button>
+                <button
+                  type="button"
+                  disabled={excluindo}
+                  onClick={() => setConfirmandoExclusao(false)}
+                  className="px-2 py-0.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 rounded text-[11px] font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmandoExclusao(false);
+                aoFechar();
+              }}
+              className="px-4 py-1.5 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-medium transition cursor-pointer"
             >
               Fechar
             </button>
             <button
               type="button"
               onClick={() => {
+                setConfirmandoExclusao(false);
                 aoFechar();
                 aoAbrirConferencia(coleta);
               }}
-              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm"
+              className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-sm cursor-pointer"
             >
               Conferir Bipagem
             </button>

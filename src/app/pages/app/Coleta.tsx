@@ -24,6 +24,7 @@ import {
   Package,
   Camera,
   Settings,
+  FileSearch,
 } from 'lucide-react';
 import {
   ColetaAtendimento,
@@ -34,6 +35,7 @@ import {
 import {
   COLETA_CONFIG_UPDATED_EVENT,
   obterColetas,
+  excluirColetaComandaAsync,
   filtrarColetas,
   confirmarBipagemLote,
   aplicarDecisaoAmostrasNaoColetadas,
@@ -62,6 +64,7 @@ import ModalDetalheColeta from '../../components/ModalDetalheColeta';
 import ModalConferenciaRecebimentoCaixas from '../../components/ModalConferenciaRecebimentoCaixas';
 import ModalLeitorCameraColeta from '../../components/ModalLeitorCameraColeta';
 import ModalConfiguracaoColeta from '../../components/ModalConfiguracaoColeta';
+import ModalConferenciaPdfTriagem from '../../components/ModalConferenciaPdfTriagem';
 import { useIsMobile } from '../../components/ui/use-mobile';
 
 type OrdenacaoColuna = 'codigo' | 'data' | 'etiquetas' | 'unidade' | 'status' | 'coletadora';
@@ -139,19 +142,21 @@ export default function Coleta() {
   const usuarioNome = session?.nome || 'Coletadora';
   const dataHojeFormatada = useMemo(() => obterDataHojeBr(), []);
 
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const dataParam = searchParams.get('data') || '';
   const unidadeParam = searchParams.get('unidade') || searchParams.get('fromUnidade') || '';
   const codigoParam = searchParams.get('codigo') || searchParams.get('lote') || '';
   const caixasParam = searchParams.get('caixas') || '';
 
+  const temDeepLinkEspecifico = Boolean(codigoParam || caixasParam === '1');
+
   const dataInicial = useMemo(() => {
-    if (!dataParam) return obterDataHojeBr();
+    if (!dataParam || !temDeepLinkEspecifico) return obterDataHojeBr();
     if (/^\d{4}-\d{2}-\d{2}$/.test(dataParam)) {
       return isoParaBrDate(dataParam);
     }
     return dataParam;
-  }, [dataParam]);
+  }, [dataParam, temDeepLinkEspecifico]);
 
   const [coletas, setColetas] = useState<ColetaAtendimento[]>([]);
   const [filtros, setFiltros] = useState<FiltrosColeta>(() => ({
@@ -184,6 +189,7 @@ export default function Coleta() {
   const [modalCaixasAberto, setModalCaixasAberto] = useState(() => caixasParam === '1');
   const [modalCameraAberto, setModalCameraAberto] = useState(false);
   const [modalConfigColetaAberto, setModalConfigColetaAberto] = useState(false);
+  const [modalConferenciaPdfAberto, setModalConferenciaPdfAberto] = useState(false);
   const [configColeta, setConfigColeta] = useState<ConfiguracaoColetaParametros>(() =>
     obterConfiguracaoColeta()
   );
@@ -241,11 +247,11 @@ export default function Coleta() {
   useEffect(() => {
     const sincronizarTudo = async (forcarReconciliacao = false) => {
       const remotos = await sincronizarColetasRemotas();
-      setColetas((prev) => mesclarListasColetas(remotos, prev));
+      setColetas(remotos);
       const reconciliados = await sincronizarLotesAmostrasParaTriagem(filtros.data, {
         forcar: forcarReconciliacao,
       });
-      setColetas((prev) => mesclarListasColetas(reconciliados, prev));
+      setColetas(reconciliados);
       marcarHoraSincronizacao();
     };
 
@@ -357,10 +363,22 @@ export default function Coleta() {
     const c = searchParams.get('codigo') || searchParams.get('lote');
     const cx = searchParams.get('caixas');
 
-    if (d !== null || u !== null || c !== null) {
+    if (d && !c && cx !== '1') {
+      // Remove parâmetro ?data= antigo da URL para que o F5 sempre inicie no dia atual
+      const next = new URLSearchParams(searchParams);
+      next.delete('data');
+      setSearchParams(next, { replace: true });
       setFiltros((prev) => ({
         ...prev,
-        data: d ? (/^\d{4}-\d{2}-\d{2}$/.test(d) ? isoParaBrDate(d) : d) : prev.data,
+        data: obterDataHojeBr(),
+      }));
+      return;
+    }
+
+    if ((d !== null && (c || cx === '1')) || u !== null || c !== null) {
+      setFiltros((prev) => ({
+        ...prev,
+        data: d && (c || cx === '1') ? (/^\d{4}-\d{2}-\d{2}$/.test(d) ? isoParaBrDate(d) : d) : prev.data,
         unidade: u !== null ? u : prev.unidade,
         codigo: c !== null ? c : prev.codigo,
       }));
@@ -368,7 +386,7 @@ export default function Coleta() {
     if (cx === '1') {
       setModalCaixasAberto(true);
     }
-  }, [searchParams]);
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     void sincronizarLotesAmostrasParaTriagem(filtros.data).then((reconciliados) => {
@@ -839,6 +857,23 @@ export default function Coleta() {
     setModalDetalheAberto(true);
   };
 
+  const handleExcluirComanda = async (c: ColetaAtendimento) => {
+    const res = await excluirColetaComandaAsync(c);
+    if (res.sucesso) {
+      setModalDetalheAberto(false);
+      setColetaParaDetalhe(null);
+      setModalConferirAberto(false);
+      setColetaParaConferir(null);
+      setColetas((prev) => prev.filter((item) => item.id !== c.id));
+      carregarDados();
+      setBipRapidoFeedback({ tipo: 'sucesso', mensagem: res.mensagem });
+      setTimeout(() => setBipRapidoFeedback(null), 5000);
+    } else {
+      setBipRapidoFeedback({ tipo: 'erro', mensagem: res.mensagem });
+      setTimeout(() => setBipRapidoFeedback(null), 5000);
+    }
+  };
+
   return (
     <div className="p-4 md:p-5 space-y-4 max-w-7xl mx-auto">
       {/* Cabeçalho Enxuto */}
@@ -846,6 +881,15 @@ export default function Coleta() {
         <h1 className="text-xl font-bold text-slate-900 tracking-tight">Triagem de Coleta</h1>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModalConferenciaPdfAberto(true)}
+            className="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 text-indigo-900 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            title="Importar PDF de etiquetas do WorkLab Web e comparar via IA com as amostras cadastradas no dia"
+          >
+            <FileSearch className="w-3.5 h-3.5 text-indigo-600" />
+            Conferência PDF (IA)
+          </button>
           <button
             type="button"
             onClick={() => setModalConfigColetaAberto(true)}
@@ -896,8 +940,8 @@ export default function Coleta() {
           type="button"
           onClick={() => setFiltroRapidoStatus('todos')}
           className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${filtroRapidoStatus === 'todos'
-              ? 'bg-[#4169E1] text-white border-[#4169E1] shadow-xs'
-              : 'bg-white text-slate-800 border-[#E5E8F0] hover:bg-[#F8FAFC]'
+            ? 'bg-[#4169E1] text-white border-[#4169E1] shadow-xs'
+            : 'bg-white text-slate-800 border-[#E5E8F0] hover:bg-[#F8FAFC]'
             }`}
         >
           <span
@@ -915,8 +959,8 @@ export default function Coleta() {
             setFiltroRapidoStatus((prev) => (prev === 'confirmados' ? 'todos' : 'confirmados'))
           }
           className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${filtroRapidoStatus === 'confirmados'
-              ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-              : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50/50'
+            ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+            : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50/50'
             }`}
         >
           <span
@@ -935,8 +979,8 @@ export default function Coleta() {
             setFiltroRapidoStatus((prev) => (prev === 'pendentes' ? 'todos' : 'pendentes'))
           }
           className={`text-left px-4 py-2.5 rounded-xl border transition flex items-center justify-between ${filtroRapidoStatus === 'pendentes'
-              ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
-              : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50/50'
+            ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+            : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-50/50'
             }`}
         >
           <span
@@ -1069,8 +1113,8 @@ export default function Coleta() {
         {bipRapidoFeedback && (
           <div
             className={`mt-3 p-3 rounded-xl text-xs font-semibold flex items-center gap-2.5 transition shadow-sm ${bipRapidoFeedback.tipo === 'sucesso'
-                ? 'bg-emerald-950/80 text-emerald-200 border border-emerald-500/40'
-                : 'bg-rose-950/80 text-rose-200 border border-rose-500/40'
+              ? 'bg-emerald-950/80 text-emerald-200 border border-emerald-500/40'
+              : 'bg-rose-950/80 text-rose-200 border border-rose-500/40'
               }`}
           >
             {bipRapidoFeedback.tipo === 'sucesso' ? (
@@ -1139,8 +1183,8 @@ export default function Coleta() {
                 setFiltros((prev) => ({ ...prev, data: '' }));
               }}
               className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition border ${filtros.data === ''
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                 }`}
             >
               Todos os dias
@@ -1457,10 +1501,10 @@ export default function Coleta() {
                                   <span
                                     key={a.id}
                                     className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-mono ${isAlicotar || a.bipadoConfirmacao
-                                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                                        : naoColetadoOrigem || isDescarte || atrasadaSemConferencia
-                                          ? 'bg-red-50 border-red-300 text-red-900'
-                                          : 'bg-amber-50 border-amber-300 text-amber-900'
+                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                                      : naoColetadoOrigem || isDescarte || atrasadaSemConferencia
+                                        ? 'bg-red-50 border-red-300 text-red-900'
+                                        : 'bg-amber-50 border-amber-300 text-amber-900'
                                       }`}
                                   >
                                     <span>{a.codigoBarrasEtiqueta}</span>
@@ -1477,10 +1521,10 @@ export default function Coleta() {
                                     {(a.quantidadeTubos ?? 1) > 1 && (
                                       <span
                                         className={`font-sans text-[10px] font-bold px-1 rounded border ${a.bipadoConfirmacao
-                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                            : atrasadaSemConferencia
-                                              ? 'bg-red-50 text-red-800 border-red-200'
-                                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                          : atrasadaSemConferencia
+                                            ? 'bg-red-50 text-red-800 border-red-200'
+                                            : 'bg-amber-50 text-amber-800 border-amber-200'
                                           }`}
                                       >
                                         {a.bipsConfirmados ?? 0}/{a.quantidadeTubos} tubos
@@ -1529,8 +1573,8 @@ export default function Coleta() {
                         <td className="px-3.5 py-2.5 whitespace-nowrap">
                           <span
                             className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold uppercase ${item.status === 'confirmado'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-amber-100 text-amber-800'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
                               }`}
                           >
                             {item.status === 'confirmado' ? 'Confirmado' : 'Pendente'}
@@ -1617,8 +1661,8 @@ export default function Coleta() {
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${item.status === 'confirmado'
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                : 'bg-amber-100 text-amber-800 border border-amber-200'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : 'bg-amber-100 text-amber-800 border border-amber-200'
                               }`}
                           >
                             {item.status === 'confirmado' ? 'Confirmado' : 'Pendente'}
@@ -1670,10 +1714,10 @@ export default function Coleta() {
                               <span
                                 key={a.id}
                                 className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono ${a.bipadoConfirmacao
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                    : naoColetadoOrigem || atrasadaSemConferencia
-                                      ? 'bg-red-50 text-red-800 border-red-300'
-                                      : 'bg-amber-50 text-amber-800 border-amber-300'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                  : naoColetadoOrigem || atrasadaSemConferencia
+                                    ? 'bg-red-50 text-red-800 border-red-300'
+                                    : 'bg-amber-50 text-amber-800 border-amber-300'
                                   }`}
                               >
                                 {a.codigoBarrasEtiqueta}
@@ -1738,6 +1782,7 @@ export default function Coleta() {
         aoAtualizar={() => {
           carregarDados();
         }}
+        aoExcluir={handleExcluirComanda}
         usuarioLogadoNome={usuarioNome}
       />
 
@@ -1752,6 +1797,7 @@ export default function Coleta() {
           setColetaParaConferir(c);
           setModalConferirAberto(true);
         }}
+        aoExcluir={handleExcluirComanda}
       />
 
       {/* Modal de Decisão para Etiquetas Bipadas que Estavam Marcadas como Não Coletado */}
@@ -1827,10 +1873,10 @@ export default function Coleta() {
                   <div
                     key={item.amostra.id}
                     className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${isAlicotar
-                        ? 'bg-emerald-50/50 border-emerald-300'
-                        : isDescarte
-                          ? 'bg-red-50/50 border-red-300'
-                          : 'bg-white border-slate-200'
+                      ? 'bg-emerald-50/50 border-emerald-300'
+                      : isDescarte
+                        ? 'bg-red-50/50 border-red-300'
+                        : 'bg-white border-slate-200'
                       }`}
                   >
                     <div className="space-y-1">
@@ -1871,8 +1917,8 @@ export default function Coleta() {
                         aria-pressed={isAlicotar}
                         onClick={() => handleSelecionarDecisaoNaoColetado(item.amostra.id, 'alicotar')}
                         className={`px-3.5 py-1.5 rounded-lg text-xs border transition flex items-center gap-1.5 ${isAlicotar
-                            ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 font-bold shadow-sm ring-2 ring-emerald-200'
-                            : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300 font-semibold'
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 font-bold shadow-sm ring-2 ring-emerald-200'
+                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300 font-semibold'
                           }`}
                       >
                         <FlaskConical className="w-3.5 h-3.5" />
@@ -1884,8 +1930,8 @@ export default function Coleta() {
                         aria-pressed={isDescarte}
                         onClick={() => handleSelecionarDecisaoNaoColetado(item.amostra.id, 'descarte')}
                         className={`px-3.5 py-1.5 rounded-lg text-xs border transition flex items-center gap-1.5 ${isDescarte
-                            ? 'bg-red-600 hover:bg-red-700 text-white border-red-700 font-bold shadow-sm ring-2 ring-red-200'
-                            : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300 font-semibold'
+                          ? 'bg-red-600 hover:bg-red-700 text-white border-red-700 font-bold shadow-sm ring-2 ring-red-200'
+                          : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300 font-semibold'
                           }`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1992,8 +2038,8 @@ export default function Coleta() {
                           type="button"
                           onClick={() => atualizarItemNaoEncontrado(idx, { tipoClassificacao: 'local' })}
                           className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${item.tipoClassificacao === 'local'
-                              ? 'bg-blue-600 text-white border-blue-700'
-                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            ? 'bg-blue-600 text-white border-blue-700'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                             }`}
                         >
                           Exame Local
@@ -2002,8 +2048,8 @@ export default function Coleta() {
                           type="button"
                           onClick={() => atualizarItemNaoEncontrado(idx, { tipoClassificacao: 'terceirizado' })}
                           className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${item.tipoClassificacao === 'terceirizado'
-                              ? 'bg-purple-600 text-white border-purple-700'
-                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            ? 'bg-purple-600 text-white border-purple-700'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                             }`}
                         >
                           Terceirizado
@@ -2065,7 +2111,7 @@ export default function Coleta() {
                         >
                           <option value="">Selecione a coletadora...</option>
                           {opcoesColetadorasOrigem.map((c, cIdx) => (
-                            <option key={c.id || `${c.nome}-${cIdx}`} value={c.nome}>
+                            <option key={c.email || `${c.nome}-${cIdx}`} value={c.nome}>
                               {c.nome}
                             </option>
                           ))}
@@ -2155,6 +2201,14 @@ export default function Coleta() {
             processarBipRapido();
           }, 80);
         }}
+      />
+
+      {/* Conferência Diária de Etiquetas via PDF (WorkLab Web) + IA */}
+      <ModalConferenciaPdfTriagem
+        open={modalConferenciaPdfAberto}
+        onOpenChange={setModalConferenciaPdfAberto}
+        dataReferenciaInicialIso={brParaIsoDate(filtros.data) || brParaIsoDate(dataHojeFormatada)}
+        coletasAtuais={coletas}
       />
 
       {/* Configuração de Coleta (Parâmetros de Aceitação para /coleta e /amostras) */}

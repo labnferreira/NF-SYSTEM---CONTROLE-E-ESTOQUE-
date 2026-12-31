@@ -30,6 +30,11 @@ import {
 import { Button } from '../../components/ui/button';
 import ModalNotificacaoEstoqueSupervisor from '../../components/ModalNotificacaoEstoqueSupervisor';
 import ModalNotificacaoProdutosVencidos from '../../components/ModalNotificacaoProdutosVencidos';
+import ModalAlertaEtiquetasPendentesUnidade from '../../components/ModalAlertaEtiquetasPendentesUnidade';
+import {
+  buscarMeusAlertasEtiquetasPendentes,
+  type AlertaEtiquetasPendentesUnidade,
+} from '../../services/conferenciaPdfTriagemService';
 import { AppBottomNav } from '../../components/AppBottomNav';
 import { PwaOfflineBanner } from '../../components/PwaOfflineBanner';
 import { PwaInstallPrompt } from '../../components/PwaInstallPrompt';
@@ -240,6 +245,8 @@ export default function AppLayout() {
     temProdutosVencidos: false,
     autorizado: false,
   });
+  const [modalEtiquetasPendentesAberto, setModalEtiquetasPendentesAberto] = useState(false);
+  const [alertasEtiquetasPendentes, setAlertasEtiquetasPendentes] = useState<AlertaEtiquetasPendentesUnidade[]>([]);
   const [isSupervisor, setIsSupervisor] = useState(() => isSupervisorDeVendas(session?.organizationalLevel));
 
   useEffect(() => {
@@ -285,6 +292,16 @@ export default function AppLayout() {
           setModalProdutosVencidosAberto(true);
         }
       }
+
+      // Verifica alertas de etiquetas pendentes da conferência diária (WorkLab PDF) para a unidade
+      if (sess?.unidadeSlug && sess.unidadeSlug !== 'matriz' && sess.unidadeSlug !== '__matriz__') {
+        const alertasUnidade = await buscarMeusAlertasEtiquetasPendentes();
+        if (!montado) return;
+        setAlertasEtiquetasPendentes(alertasUnidade);
+        if (alertasUnidade.length > 0) {
+          setModalEtiquetasPendentesAberto(true);
+        }
+      }
     };
 
     void checarSupervisorENotificar();
@@ -318,6 +335,10 @@ export default function AppLayout() {
         modalProdutosVencidosAberto={modalProdutosVencidosAberto}
         setModalProdutosVencidosAberto={setModalProdutosVencidosAberto}
         relatorioProdutosVencidos={relatorioProdutosVencidos}
+        modalEtiquetasPendentesAberto={modalEtiquetasPendentesAberto}
+        setModalEtiquetasPendentesAberto={setModalEtiquetasPendentesAberto}
+        alertasEtiquetasPendentes={alertasEtiquetasPendentes}
+        setAlertasEtiquetasPendentes={setAlertasEtiquetasPendentes}
         handleSair={handleSair}
       />
     </SidebarProvider>
@@ -340,6 +361,10 @@ interface AppLayoutInnerProps {
   modalProdutosVencidosAberto: boolean;
   setModalProdutosVencidosAberto: (aberto: boolean) => void;
   relatorioProdutosVencidos: RelatorioProdutosVencidosMatriz;
+  modalEtiquetasPendentesAberto: boolean;
+  setModalEtiquetasPendentesAberto: (aberto: boolean) => void;
+  alertasEtiquetasPendentes: AlertaEtiquetasPendentesUnidade[];
+  setAlertasEtiquetasPendentes: (alertas: AlertaEtiquetasPendentesUnidade[]) => void;
   handleSair: () => void;
 }
 
@@ -359,6 +384,10 @@ function AppLayoutInner({
   modalProdutosVencidosAberto,
   setModalProdutosVencidosAberto,
   relatorioProdutosVencidos,
+  modalEtiquetasPendentesAberto,
+  setModalEtiquetasPendentesAberto,
+  alertasEtiquetasPendentes,
+  setAlertasEtiquetasPendentes,
   handleSair,
 }: AppLayoutInnerProps) {
   const location = useLocation();
@@ -530,6 +559,23 @@ function AppLayoutInner({
                   )}
                 </button>
               )}
+              {alertasEtiquetasPendentes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setModalEtiquetasPendentesAberto(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 sm:px-3 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+                  title="Ver etiquetas pendentes de cadastro sinalizadas pela Triagem"
+                >
+                  <span className="relative flex h-2 w-2">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-600" />
+                  </span>
+                  <span className="hidden sm:inline">Etiquetas Pendentes</span>
+                  <span className="rounded-full bg-rose-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                    {alertasEtiquetasPendentes.reduce((acc, a) => acc + (a.total_pendentes || 0), 0)}
+                  </span>
+                </button>
+              )}
               <div className="hidden md:flex items-center gap-2">
                 <div className="rounded-full border border-[#DCE5FF] bg-[#EEF2FF] px-3 py-1 text-xs font-medium text-[#3558C8]">
                   {roleName}
@@ -589,6 +635,13 @@ function AppLayoutInner({
         open={modalProdutosVencidosAberto}
         onOpenChange={setModalProdutosVencidosAberto}
         relatorio={relatorioProdutosVencidos}
+      />
+
+      <ModalAlertaEtiquetasPendentesUnidade
+        open={modalEtiquetasPendentesAberto}
+        onOpenChange={setModalEtiquetasPendentesAberto}
+        alertas={alertasEtiquetasPendentes}
+        onAlertasAtualizados={setAlertasEtiquetasPendentes}
       />
 
       {/* Monitoramento global e modal único de alarme de coleta (30 min antes) */}

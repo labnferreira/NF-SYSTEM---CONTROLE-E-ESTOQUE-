@@ -77,6 +77,13 @@ import {
   processarAlarmesColetas30Min,
   salvarInscricaoPush,
 } from "./notificacoes_push.ts";
+import {
+  extrairEtiquetasLotePdfComIa,
+  listarAlertasPendentesParaUnidadeUsuario,
+  listarAlertasPorMatriz,
+  marcarAlertaComoCiente,
+  salvarENotificarAlertaUnidade,
+} from "./conferencia_pdf_triagem.ts";
 
 
 const app = new Hono();
@@ -8562,6 +8569,342 @@ app.post("/server/notificacoes/cron/alarmes-coleta", async (c) => {
   try {
     const resultado = await processarAlarmesColetas30Min(hubKv);
     return c.json(resultado);
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
+// =============================================================================
+// Conferência Diária de Etiquetas via PDF (WorkLab Web) + IA na Triagem
+// =============================================================================
+
+// 1. Extração estruturada de um lote de páginas (40-50 páginas) via IA (GEMINI_API_KEY)
+app.post("/server/coleta/conferencia-pdf/extrair", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
+  if (!actor && !emailHeader) {
+    return c.json({ error: "Usuário não autenticado." }, 401);
+  }
+
+  try {
+    const body = await c.req.json();
+    const paginas = Array.isArray(body?.paginas) ? body.paginas : [];
+    if (paginas.length === 0) {
+      return c.json({ error: "Nenhuma página de texto enviada para extração." }, 400);
+    }
+    if (paginas.length > 60) {
+      return c.json({ error: "Envie lotes de no máximo 60 páginas por requisição." }, 400);
+    }
+
+    const resultado = await extrairEtiquetasLotePdfComIa(paginas, {
+      indiceLote: Number(body?.indiceLote) || undefined,
+      totalLotes: Number(body?.totalLotes) || undefined,
+    });
+
+    return c.json({
+      ok: true,
+      ...resultado,
+    });
+  } catch (err: any) {
+    const status = err instanceof GeminiApiError && err.type === "MISSING_API_KEY" ? 500 : 502;
+    return c.json(
+      { error: String(err?.message || "Erro ao extrair etiquetas do lote via IA.") },
+      status
+    );
+  }
+});
+
+// 2. Salvar relatório de pendências e disparar notificação direcionada para a unidade responsável
+app.post("/server/coleta/conferencia-pdf/notificar-unidade", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
+  const actorEmail = actor?.email || emailHeader;
+  if (!actor && !actorEmail) {
+    return c.json({ error: "Usuário não autenticado." }, 401);
+  }
+
+  try {
+    const body = await c.req.json();
+    const matrizSlug = (await getActorMatrizSlug(actor)) || String(body?.matrizSlug || "default");
+    const etiquetasPendentes = Array.isArray(body?.etiquetas_pendentes)
+      ? body.etiquetas_pendentes
+      : [];
+
+    if (etiquetasPendentes.length === 0) {
+      return c.json({ error: "Nenhuma etiqueta pendente informada para notificação." }, 400);
+    }
+
+    const unidadeSigla = String(body?.unidade_sigla || "").trim().toUpperCase();
+    const unidadeNome = String(body?.unidade_nome || unidadeSigla || "").trim();
+    const unidadeSlug = String(body?.unidade_slug || unidadeSigla || "").trim().toLowerCase();
+    const dataReferencia = String(body?.data_referencia || "").trim();
+
+    if (!unidadeNome && !unidadeSigla) {
+      return c.json({ error: "Unidade responsável não informada." }, 400);
+    }
+
+    const resultado = await salvarENotificarAlertaUnidade(hubKv, {
+      matrizSlug,
+      dataReferencia,
+      unidadeSigla,
+      unidadeNome,
+      unidadeSlug,
+      etiquetasPendentes,
+      observacao: body?.observacao ? String(body.observacao) : undefined,
+      criadoPorNome: String(body?.criado_por_nome || actor?.email || actorEmail || "Triagem"),
+      criadoPorEmail: actorEmail || "",
+    });
+
+    return c.json({
+      ok: true,
+      ...resultado,
+    });
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
+// 3. Buscar alertas pendentes de conferência PDF para a unidade do usuário logado (destaque ao abrir o sistema)
+app.get("/server/coleta/conferencia-pdf/alertas/minha-unidade", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const unidadeHeader = String(c.req.raw.headers.get("x-unidade-slug") || "").trim();
+  const unidadeSlug = String(actor?.unidadeSlug || unidadeHeader || "").trim();
+
+  if (!unidadeSlug || unidadeSlug === "matriz" || unidadeSlug === "__matriz__") {
+    return c.json({ ok: true, alertas: [] });
+  }
+
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const alertas = await listarAlertasPendentesParaUnidadeUsuario(hubKv, matrizSlug, unidadeSlug);
+    return c.json({ ok: true, alertas });
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
+// 4. Confirmar ciência de um alerta pela unidade
+app.post("/server/coleta/conferencia-pdf/alertas/:id/ciente", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
+  const actorEmail = actor?.email || emailHeader;
+  if (!actor && !actorEmail) {
+    return c.json({ error: "Usuário não autenticado." }, 401);
+  }
+
+  try {
+    const alertaId = String(c.req.param("id") || "").trim();
+    if (!alertaId) {
+      return c.json({ error: "ID do alerta não informado." }, 400);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const atualizado = await marcarAlertaComoCiente(hubKv, matrizSlug, alertaId, {
+      nome: String(body?.nome || actorEmail || "Usuário da Unidade"),
+      email: actorEmail || "",
+    });
+
+    if (!atualizado) {
+      return c.json({ error: "Alerta não encontrado." }, 404);
+    }
+
+    return c.json({ ok: true, alerta: atualizado });
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
+// 5. Listar histórico de alertas disparados na matriz (para acompanhamento na Triagem)
+app.get("/server/coleta/conferencia-pdf/alertas", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
+  if (!actor && !emailHeader) {
+    return c.json({ error: "Usuário não autenticado." }, 401);
+  }
+
+  try {
+    const matrizSlug = (await getActorMatrizSlug(actor)) || "default";
+    const alertas = await listarAlertasPorMatriz(hubKv, matrizSlug);
+    return c.json({ ok: true, alertas: alertas.slice(0, 50) });
+  } catch (err: any) {
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+});
+
+// 6. Exclusão definitiva de Comanda de Etiquetas na Triagem (via service_role — KV + eventos Amostras)
+app.post("/server/coleta/excluir-comanda", async (c) => {
+  const actor = parsePrincipal(c.req.raw.headers);
+  const emailHeader = String(c.req.raw.headers.get("x-user-email") || "").trim().toLowerCase();
+  if (!actor && !emailHeader) {
+    return c.json({ error: "Usuário não autenticado." }, 401);
+  }
+
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    const id = String(body?.id || "").trim();
+    const codigo = String(body?.codigo || "").trim();
+    const dataStr = String(body?.data || "").trim();
+    const unidadeStr = String(body?.unidade || "").trim();
+    const codigosBarras = Array.isArray(body?.codigosBarras)
+      ? body.codigosBarras.map((b: any) => String(b || "").trim().toUpperCase()).filter(Boolean)
+      : [];
+
+    if (!id && !codigo) {
+      return c.json({ error: "Informe o id ou código da comanda para exclusão." }, 400);
+    }
+
+    const normChave = (cod?: string, dt?: string) =>
+      `${String(cod || "").trim().toLowerCase()}__${String(dt || "").trim()}`;
+    const chaveAlvo = codigo ? normChave(codigo, dataStr) : "";
+
+    const correspondeAlvo = (item: any): boolean => {
+      if (!item || typeof item !== "object") return false;
+      const itemId = String(item.id || "").trim();
+      if (id) return itemId === id;
+      if (chaveAlvo && normChave(item.codigo, item.data) === chaveAlvo) return true;
+      return false;
+    };
+
+    const COLETAS_GLOBAL_KEY = "global:rastreabilidade:coletas_v2";
+    const COLETAS_EXCLUIDAS_KEY = "global:rastreabilidade:coletas_excluidas_v1";
+    const COLETA_ITEM_PREFIX = "coleta:item:";
+
+    // 1. Localiza e deleta todas as chaves individuais coleta:item:* correspondentes no KV via service_role
+    const idsParaDeletar = new Set<string>();
+    if (id) idsParaDeletar.add(id);
+
+    const itensIndividuais = (await hubKv.getByPrefix(COLETA_ITEM_PREFIX).catch(() => [])) as any[];
+    for (const raw of itensIndividuais || []) {
+      if (correspondeAlvo(raw) && raw?.id) {
+        idsParaDeletar.add(String(raw.id).trim());
+      }
+    }
+
+    let deletedKvCount = 0;
+    for (const idDel of idsParaDeletar) {
+      try {
+        await hubKv.del(`${COLETA_ITEM_PREFIX}${idDel}`);
+        deletedKvCount += 1;
+      } catch {
+        // segue
+      }
+    }
+
+    // 1b. Persiste tombstone permanente dos IDs excluídos para impedir ressuscitação por outras abas/F5
+    try {
+      const excluidosRaw = (await hubKv.get(COLETAS_EXCLUIDAS_KEY)) as any;
+      const listaAtualExcluidos: string[] = Array.isArray(excluidosRaw)
+        ? excluidosRaw
+        : Array.isArray(excluidosRaw?.ids)
+          ? excluidosRaw.ids
+          : [];
+      const setExcluidos = new Set<string>(listaAtualExcluidos.map((x) => String(x || "").trim()).filter(Boolean));
+      for (const idDel of idsParaDeletar) {
+        setExcluidos.add(idDel);
+      }
+      const listaFinalExcluidos = Array.from(setExcluidos).slice(-1000);
+      await hubKv.set(COLETAS_EXCLUIDAS_KEY, {
+        _atualizadoEm: Date.now(),
+        ids: listaFinalExcluidos,
+      });
+    } catch (err) {
+      console.warn("[coleta/excluir-comanda] Falha ao gravar tombstone de exclusão:", err);
+    }
+
+    // 2. Atualiza a chave global global:rastreabilidade:coletas_v2 removendo a comanda
+    try {
+      const globalRaw = (await hubKv.get(COLETAS_GLOBAL_KEY)) as any;
+      if (globalRaw && typeof globalRaw === "object") {
+        const listaOriginal = Array.isArray(globalRaw)
+          ? globalRaw
+          : Array.isArray(globalRaw.itens)
+            ? globalRaw.itens
+            : [];
+        const listaFiltrada = listaOriginal.filter(
+          (item: any) => !correspondeAlvo(item) && !idsParaDeletar.has(String(item?.id || "").trim())
+        );
+        if (listaFiltrada.length !== listaOriginal.length) {
+          await hubKv.set(COLETAS_GLOBAL_KEY, {
+            _atualizadoEm: Date.now(),
+            itens: listaFiltrada,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn("[coleta/excluir-comanda] Falha ao atualizar chave global:", err);
+    }
+
+    // 3. Remove eventos correspondentes em Amostras (para não recriar no sync da Triagem)
+    let deletedAmostrasCount = 0;
+    if (codigosBarras.length > 0) {
+      try {
+        const store = await getTenantKvForActor(actor);
+        const events = await listAmostrasEvents(store);
+        const codigosSet = new Set(codigosBarras);
+
+        const mBr = dataStr.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        const dataIso = mBr
+          ? `${mBr[3]}-${mBr[2]}-${mBr[1]}`
+          : /^\d{4}-\d{2}-\d{2}$/.test(dataStr)
+            ? dataStr
+            : "";
+
+        // Janela de +-1 dia para cobrir fuso horário UTC vs BRT
+        const datasValidas = new Set<string>();
+        if (dataIso) {
+          datasValidas.add(dataIso);
+          const dtBase = new Date(`${dataIso}T12:00:00Z`);
+          if (!Number.isNaN(dtBase.getTime())) {
+            const dAnt = new Date(dtBase.getTime() - 86400000).toISOString().slice(0, 10);
+            const dPos = new Date(dtBase.getTime() + 86400000).toISOString().slice(0, 10);
+            datasValidas.add(dAnt);
+            datasValidas.add(dPos);
+          }
+        }
+
+        const normUnidade = unidadeStr
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toLowerCase()
+          .trim();
+
+        const matches = (events || []).filter((ev: any) => {
+          const bc = String(ev?.barcode || "").trim().toUpperCase();
+          if (!bc || !codigosSet.has(bc)) return false;
+
+          if (datasValidas.size > 0) {
+            const ts = String(ev?.event_timestamp || "").trim();
+            const evDay = String(ev?.send_date || "").trim() || (ts ? ts.slice(0, 10) : "");
+            if (evDay && !datasValidas.has(evDay)) return false;
+          }
+
+          if (normUnidade && ev?.unit_name) {
+            const evUn = String(ev.unit_name)
+              .normalize("NFD")
+              .replace(/[\u0300-\u036f]/g, "")
+              .toLowerCase()
+              .trim();
+            if (evUn && !evUn.includes(normUnidade) && !normUnidade.includes(evUn)) {
+              return false;
+            }
+          }
+          return true;
+        });
+
+        await Promise.all(
+          matches.map((ev: any) => store.del(amostrasEventKey(String(ev?.id || ""))))
+        );
+        deletedAmostrasCount = matches.length;
+      } catch (err) {
+        console.warn("[coleta/excluir-comanda] Falha ao remover eventos de amostras:", err);
+      }
+    }
+
+    return c.json({
+      ok: true,
+      deletedKvCount,
+      deletedAmostrasCount,
+    });
   } catch (err: any) {
     return c.json({ error: String(err?.message || err) }, 500);
   }
