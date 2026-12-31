@@ -297,4 +297,56 @@ describe('conferenciaPdfTriagemService', () => {
     expect(apoio?.paciente).toBe('JOSE CARLOS DA SILVA');
     expect(apoio?.unidade_sigla).toBe('MTZ');
   });
+
+  it('identifica a unidade de etiquetas apenas terceirizadas (sem Uni:) pela vizinhança de páginas ou unidade única do PDF', () => {
+    const consolidadas = consolidarEtiquetasExtraidas([
+      {
+        pagina: 10,
+        codigo_etiqueta: '15820101',
+        atendimento_id: '158201',
+        paciente: 'DANIEL ALVES',
+        data_nascimento: '08/06/1992',
+        unidade_sigla: 'BRE',
+        material: 'amarelo/soro',
+        exames: ['TROP'],
+        quantidade_tubos: 1,
+      },
+      {
+        pagina: 11,
+        codigo_etiqueta: '145427401301',
+        atendimento_id: '158202',
+        paciente: '',
+        data_nascimento: '',
+        unidade_sigla: '',
+        material: 'FRHEM',
+        exames: ['HEMA1'],
+        quantidade_tubos: 1,
+      },
+      {
+        pagina: 12,
+        codigo_etiqueta: '15820301',
+        atendimento_id: '158203',
+        paciente: 'MARIA BREJINHO',
+        data_nascimento: '01/01/1980',
+        unidade_sigla: 'BRE',
+        material: 'roxo',
+        exames: ['HEM'],
+        quantidade_tubos: 1,
+      },
+      {
+        pagina: 30,
+        codigo_etiqueta: '15825001',
+        atendimento_id: '158250',
+        paciente: 'CARLOS CONDADO',
+        data_nascimento: '02/02/1985',
+        unidade_sigla: 'CON',
+        material: 'roxo',
+        exames: ['HEM'],
+        quantidade_tubos: 1,
+      },
+    ]);
+
+    const terceirizada = consolidadas.find((e) => e.codigo_etiqueta === '145427401301');
+    expect(terceirizada?.unidade_sigla).toBe('BRE');
+  });
 });

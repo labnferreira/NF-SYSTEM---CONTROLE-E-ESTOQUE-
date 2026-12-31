@@ -25,6 +25,7 @@ export interface EtiquetaWorklabExtraida {
   material: string;
   exames: string[];
   quantidade_tubos: number;
+  pagina?: number;
 }
 
 export interface PaginaPdfTexto {
@@ -331,6 +332,7 @@ export function consolidarEtiquetasExtraidas(
     const qtdRaw = Number(item?.quantidade_tubos);
     const quantidadeTubos =
       Number.isFinite(qtdRaw) && qtdRaw >= 1 ? Math.floor(qtdRaw) : 1;
+    const paginaNum = Number(item?.pagina);
 
     limpas.push({
       codigo_etiqueta: codigo,
@@ -341,6 +343,7 @@ export function consolidarEtiquetasExtraidas(
       material,
       exames,
       quantidade_tubos: quantidadeTubos,
+      ...(Number.isFinite(paginaNum) && paginaNum > 0 ? { pagina: Math.floor(paginaNum) } : {}),
     });
   }
 
@@ -421,7 +424,89 @@ export function consolidarEtiquetasExtraidas(
     }
   }
 
-  return Array.from(porCodigo.values());
+  // 3b. Herança complementar para etiquetas de apoio que só possuem exames terceirizados (sem etiqueta BIOANALISE no mesmo atendimento):
+  // - Se todas as etiquetas com unidade do PDF forem da mesma unidade, aplica essa unidade.
+  // - Caso haja múltiplas unidades no PDF, herda pela vizinhança de número de página (ou atendimento_id mais próximo).
+  const etiquetasFinais = Array.from(porCodigo.values());
+  const unidadesIdentificadasSet = new Set<string>();
+  const comUnidadeOrdenadasPagina: Array<{ pagina: number; atendimentoNum: number; sigla: string }> = [];
+
+  for (const et of etiquetasFinais) {
+    if (et.unidade_sigla) {
+      unidadesIdentificadasSet.add(et.unidade_sigla);
+      const atdNum = Number(String(et.atendimento_id || '').replace(/\D/g, ''));
+      comUnidadeOrdenadasPagina.push({
+        pagina: Number(et.pagina) || 0,
+        atendimentoNum: Number.isFinite(atdNum) ? atdNum : 0,
+        sigla: et.unidade_sigla,
+      });
+    }
+  }
+
+  if (unidadesIdentificadasSet.size === 1) {
+    const unicaSigla = Array.from(unidadesIdentificadasSet)[0];
+    for (const et of etiquetasFinais) {
+      if (!et.unidade_sigla) {
+        et.unidade_sigla = unicaSigla;
+      }
+    }
+  } else if (comUnidadeOrdenadasPagina.length > 0) {
+    const comPagina = comUnidadeOrdenadasPagina
+      .filter((x) => x.pagina > 0)
+      .sort((a, b) => a.pagina - b.pagina);
+    const comAtendimento = comUnidadeOrdenadasPagina
+      .filter((x) => x.atendimentoNum > 0)
+      .sort((a, b) => a.atendimentoNum - b.atendimentoNum);
+
+    for (const et of etiquetasFinais) {
+      if (et.unidade_sigla) continue;
+
+      // 1) Tenta vizinhança de página no PDF (WorkLab imprime sequencialmente por unidade)
+      const pag = Number(et.pagina) || 0;
+      if (pag > 0 && comPagina.length > 0) {
+        let anterior: { pagina: number; sigla: string } | null = null;
+        let posterior: { pagina: number; sigla: string } | null = null;
+        for (const item of comPagina) {
+          if (item.pagina <= pag) anterior = item;
+          if (item.pagina >= pag && !posterior) posterior = item;
+        }
+        if (anterior && posterior && anterior.sigla === posterior.sigla) {
+          et.unidade_sigla = anterior.sigla;
+          continue;
+        }
+        if (anterior && posterior) {
+          et.unidade_sigla =
+            pag - anterior.pagina <= posterior.pagina - pag ? anterior.sigla : posterior.sigla;
+          continue;
+        }
+        if (anterior) {
+          et.unidade_sigla = anterior.sigla;
+          continue;
+        }
+        if (posterior) {
+          et.unidade_sigla = posterior.sigla;
+          continue;
+        }
+      }
+
+      // 2) Fallback: atendimento_id numericamente mais próximo
+      const atdNum = Number(String(et.atendimento_id || '').replace(/\D/g, ''));
+      if (atdNum > 0 && comAtendimento.length > 0) {
+        let melhor = comAtendimento[0];
+        let menorDist = Math.abs(atdNum - melhor.atendimentoNum);
+        for (const item of comAtendimento) {
+          const d = Math.abs(atdNum - item.atendimentoNum);
+          if (d < menorDist) {
+            menorDist = d;
+            melhor = item;
+          }
+        }
+        et.unidade_sigla = melhor.sigla;
+      }
+    }
+  }
+
+  return etiquetasFinais;
 }
 
 // =============================================================================
