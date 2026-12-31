@@ -49,6 +49,7 @@ export interface ComparacaoUnidadeConferencia {
   total_etiquetas_pdf: number;
   total_tubos_pdf: number;
   total_cadastradas_amostras: number;
+  total_tubos_cadastrados: number;
   total_pendentes: number;
   total_tubos_pendentes: number;
   etiquetas_cadastradas: EtiquetaWorklabExtraida[];
@@ -62,9 +63,13 @@ export interface RelatorioConferenciaPdfTriagem {
   data_fim: string;
   ignorar_matriz: boolean;
   total_etiquetas_pdf: number;
+  total_tubos_pdf: number;
   total_etiquetas_consideradas: number;
+  total_tubos_considerados: number;
   total_etiquetas_matriz: number;
+  total_tubos_matriz: number;
   total_cadastradas: number;
+  total_tubos_cadastrados: number;
   total_pendentes: number;
   total_tubos_pendentes: number;
   unidades: ComparacaoUnidadeConferencia[];
@@ -322,7 +327,12 @@ export function consolidarEtiquetasExtraidas(
       (et.atendimento_id ? nascPorAtendimento.get(et.atendimento_id) : '') ||
       '';
 
-    const chaveCodigo = et.codigo_etiqueta.toUpperCase();
+    // Se o código for apenas o atendimento_id (<=6 dígitos), inclui o material na chave para não fundir tubos diferentes do mesmo paciente
+    const codigoUpper = et.codigo_etiqueta.toUpperCase();
+    const chaveCodigo =
+      codigoUpper.length <= 6 && et.material
+        ? `${codigoUpper}__${normalizarTexto(et.material)}`
+        : codigoUpper;
     const existente = porCodigo.get(chaveCodigo);
     if (!existente) {
       porCodigo.set(chaveCodigo, {
@@ -613,7 +623,7 @@ export const resolverMetadadosUnidadePorSigla = (
 
 export function executarComparacaoSequencialPura(params: {
   etiquetas: EtiquetaWorklabExtraida[];
-  codigosCadastradosAmostras: Set<string>;
+  codigosCadastradosAmostras: Set<string> | Map<string, number>;
   dataReferenciaIso: string;
   dataFimIso?: string;
   ignorarMatriz: boolean;
@@ -636,11 +646,24 @@ export function executarComparacaoSequencialPura(params: {
     dataInicioNorm <= dataFimNorm ? [dataInicioNorm, dataFimNorm] : [dataFimNorm, dataInicioNorm];
   const labelReferencia = formatarIntervaloReferenciaIso(inicioOrdenado, fimOrdenado);
 
-  // Normaliza conjunto de códigos cadastrados em Amostras no dia
-  const setCodigosDia = new Set<string>();
-  for (const cod of codigosCadastradosAmostras) {
-    for (const chave of gerarChavesCodigo(cod)) {
-      setCodigosDia.add(chave);
+  // Normaliza mapa de quantidade de tubos cadastrados por código no período
+  const mapaQtdCadastradaPorCodigo = new Map<string, number>();
+  if (codigosCadastradosAmostras instanceof Map) {
+    for (const [cod, qtd] of codigosCadastradosAmostras.entries()) {
+      const qtdNum = Math.max(1, Number(qtd) || 1);
+      for (const chave of gerarChavesCodigo(cod)) {
+        const atual = mapaQtdCadastradaPorCodigo.get(chave) || 0;
+        if (qtdNum > atual) {
+          mapaQtdCadastradaPorCodigo.set(chave, qtdNum);
+        }
+      }
+    }
+  } else {
+    for (const cod of codigosCadastradosAmostras) {
+      for (const chave of gerarChavesCodigo(cod)) {
+        // Quando recebido como Set simples, considera como suficiente para cobrir o código
+        mapaQtdCadastradaPorCodigo.set(chave, Number.MAX_SAFE_INTEGER);
+      }
     }
   }
 
@@ -667,14 +690,30 @@ export function executarComparacaoSequencialPura(params: {
 
     const cadastradas: EtiquetaWorklabExtraida[] = [];
     const pendentes: EtiquetaWorklabExtraida[] = [];
+    let totalTubosCadastradosUnidade = 0;
+    let totalTubosPendentesUnidade = 0;
 
     for (const et of etiquetasUnidade) {
+      const qtdEsperada = Math.max(1, Number(et.quantidade_tubos) || 1);
       const chaves = gerarChavesCodigo(et.codigo_etiqueta);
-      const foiCadastrada = chaves.some((ch) => setCodigosDia.has(ch));
-      if (foiCadastrada) {
+      let qtdCadastrada = 0;
+      for (const ch of chaves) {
+        const encontrada = mapaQtdCadastradaPorCodigo.get(ch) || 0;
+        if (encontrada > qtdCadastrada) qtdCadastrada = encontrada;
+      }
+
+      const tubosAtendidos = Math.min(qtdEsperada, qtdCadastrada);
+      const tubosFaltantes = Math.max(0, qtdEsperada - tubosAtendidos);
+      totalTubosCadastradosUnidade += tubosAtendidos;
+      totalTubosPendentesUnidade += tubosFaltantes;
+
+      if (tubosFaltantes === 0) {
         cadastradas.push(et);
       } else {
-        pendentes.push(et);
+        pendentes.push({
+          ...et,
+          quantidade_tubos: tubosFaltantes,
+        });
       }
     }
 
@@ -685,8 +724,7 @@ export function executarComparacaoSequencialPura(params: {
       return String(a.codigo_etiqueta || '').localeCompare(String(b.codigo_etiqueta || ''));
     });
 
-    const totalTubosPdf = etiquetasUnidade.reduce((acc, e) => acc + (e.quantidade_tubos || 1), 0);
-    const totalTubosPendentes = pendentes.reduce((acc, e) => acc + (e.quantidade_tubos || 1), 0);
+    const totalTubosPdf = etiquetasUnidade.reduce((acc, e) => acc + Math.max(1, Number(e.quantidade_tubos) || 1), 0);
 
     const resumoUnidade: ComparacaoUnidadeConferencia = {
       unidade_sigla: meta.sigla,
@@ -695,8 +733,9 @@ export function executarComparacaoSequencialPura(params: {
       total_etiquetas_pdf: etiquetasUnidade.length,
       total_tubos_pdf: totalTubosPdf,
       total_cadastradas_amostras: cadastradas.length,
+      total_tubos_cadastrados: totalTubosCadastradosUnidade,
       total_pendentes: pendentes.length,
-      total_tubos_pendentes: totalTubosPendentes,
+      total_tubos_pendentes: totalTubosPendentesUnidade,
       etiquetas_cadastradas: cadastradas,
       etiquetas_pendentes: pendentes,
       eh_matriz: meta.ehMatriz,
@@ -715,16 +754,22 @@ export function executarComparacaoSequencialPura(params: {
       ? [...comparacoesExternas, comparacaoMatriz]
       : comparacoesExternas;
 
-  // Ordena por maior número de pendências primeiro, depois nome da unidade
+  // Ordena por maior número de tubos pendentes primeiro, depois nome da unidade
   unidadesFinais.sort((a, b) => {
-    if (b.total_pendentes !== a.total_pendentes) {
-      return b.total_pendentes - a.total_pendentes;
+    if (b.total_tubos_pendentes !== a.total_tubos_pendentes) {
+      return b.total_tubos_pendentes - a.total_tubos_pendentes;
     }
     return a.unidade_nome.localeCompare(b.unidade_nome);
   });
 
+  const totalTubosPdfGeral = etiquetas.reduce(
+    (acc, e) => acc + Math.max(1, Number(e.quantidade_tubos) || 1),
+    0
+  );
   const totalConsideradas = unidadesFinais.reduce((acc, u) => acc + u.total_etiquetas_pdf, 0);
+  const totalTubosConsiderados = unidadesFinais.reduce((acc, u) => acc + u.total_tubos_pdf, 0);
   const totalCadastradas = unidadesFinais.reduce((acc, u) => acc + u.total_cadastradas_amostras, 0);
+  const totalTubosCadastrados = unidadesFinais.reduce((acc, u) => acc + u.total_tubos_cadastrados, 0);
   const totalPendentes = unidadesFinais.reduce((acc, u) => acc + u.total_pendentes, 0);
   const totalTubosPendentes = unidadesFinais.reduce((acc, u) => acc + u.total_tubos_pendentes, 0);
 
@@ -734,9 +779,13 @@ export function executarComparacaoSequencialPura(params: {
     data_fim: fimOrdenado,
     ignorar_matriz: ignorarMatriz,
     total_etiquetas_pdf: etiquetas.length,
+    total_tubos_pdf: totalTubosPdfGeral,
     total_etiquetas_consideradas: totalConsideradas,
+    total_tubos_considerados: totalTubosConsiderados,
     total_etiquetas_matriz: comparacaoMatriz?.total_etiquetas_pdf || 0,
+    total_tubos_matriz: comparacaoMatriz?.total_tubos_pdf || 0,
     total_cadastradas: totalCadastradas,
+    total_tubos_cadastrados: totalTubosCadastrados,
     total_pendentes: totalPendentes,
     total_tubos_pendentes: totalTubosPendentes,
     unidades: unidadesFinais,
@@ -772,37 +821,54 @@ export async function compararEtiquetasComAmostrasDoDia(
     amostrasListUnits().catch((): AmostrasUnit[] => []),
   ]);
 
-  const codigosCadastrados = new Set<string>();
-
+  // Conta quantos tubos de cada código foram cadastrados em Amostras e em Coletas (pegando o maior valor sem duplicar entre fontes)
+  const contagemEventosSent = new Map<string, number>();
+  const contagemEventosReceived = new Map<string, number>();
   for (const ev of eventosPeriodo || []) {
-    const bc = String(ev?.barcode || '').trim();
-    if (bc && bc !== '__BOX__') {
-      codigosCadastrados.add(bc);
-    }
+    const bc = normalizarCodigoComparacao(ev?.barcode);
+    if (!bc || bc === 'BOX') continue;
+    const alvoMap = ev?.event_type === 'received' ? contagemEventosReceived : contagemEventosSent;
+    alvoMap.set(bc, (alvoMap.get(bc) || 0) + 1);
   }
 
-  // Reúne todas as coletas (remotas sincronizadas + locais + estado atual da tela Triagem) dentro do intervalo [startDate, endDate]
-  const todasColetas: ColetaAtendimento[] = [
+  // Deduplica coletas por id antes de somar tubos
+  const coletasUnicasPorId = new Map<string, ColetaAtendimento>();
+  for (const col of [
     ...(coletasRemotas || []),
     ...(obterColetas() || []),
     ...(opcoes?.coletasExtras || []),
-  ];
+  ]) {
+    if (col?.id && !coletasUnicasPorId.has(col.id)) {
+      coletasUnicasPorId.set(col.id, col);
+    }
+  }
 
-  for (const col of todasColetas) {
+  const contagemColetas = new Map<string, number>();
+  for (const col of coletasUnicasPorId.values()) {
     const colDataIso =
       normalizarDataParaIso(col?.data) || normalizarDataParaIso(col?.criadoEm);
     if (!colDataIso || colDataIso < startDate || colDataIso > endDate) continue;
     for (const am of col.amostras || []) {
-      const bc = String(am?.codigoBarrasEtiqueta || '').trim();
-      if (bc && bc !== '__BOX__') {
-        codigosCadastrados.add(bc);
-      }
+      const bc = normalizarCodigoComparacao(am?.codigoBarrasEtiqueta);
+      if (!bc || bc === 'BOX') continue;
+      const qtd = Math.max(1, Number(am?.quantidadeTubos || 1));
+      contagemColetas.set(bc, Math.max(contagemColetas.get(bc) || 0, qtd));
     }
   }
 
+  const mapaCodigosCadastrados = new Map<string, number>();
+  const mesclarContagem = (origem: Map<string, number>) => {
+    for (const [bc, qtd] of origem.entries()) {
+      mapaCodigosCadastrados.set(bc, Math.max(mapaCodigosCadastrados.get(bc) || 0, qtd));
+    }
+  };
+  mesclarContagem(contagemEventosSent);
+  mesclarContagem(contagemEventosReceived);
+  mesclarContagem(contagemColetas);
+
   return executarComparacaoSequencialPura({
     etiquetas,
-    codigosCadastradosAmostras: codigosCadastrados,
+    codigosCadastradosAmostras: mapaCodigosCadastrados,
     dataReferenciaIso: startDate,
     dataFimIso: endDate,
     ignorarMatriz,

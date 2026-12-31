@@ -696,13 +696,12 @@ export default function ModalConferenciaPdfTriagem({
                         Etiquetas no PDF
                       </div>
                       <div className="text-xl font-black text-slate-900 mt-0.5">
-                        {relatorio.total_etiquetas_consideradas}
+                        {relatorio.total_tubos_considerados}
                       </div>
-                      {metaPdf && (
-                        <div className="text-[10px] text-slate-400">
-                          {metaPdf.paginasCobertas}/{metaPdf.totalPaginas} pág • {metaPdf.totalBrutas} brutas
-                        </div>
-                      )}
+                      <div className="text-[10px] text-slate-400">
+                        {relatorio.total_etiquetas_consideradas} códigos únicos
+                        {metaPdf ? ` • ${metaPdf.paginasCobertas}/${metaPdf.totalPaginas} pág` : ''}
+                      </div>
                     </div>
 
                     <div className="bg-white border border-emerald-200 rounded-xl p-3">
@@ -710,10 +709,10 @@ export default function ModalConferenciaPdfTriagem({
                         Cadastradas em Amostras
                       </div>
                       <div className="text-xl font-black text-emerald-700 mt-0.5">
-                        {relatorio.total_cadastradas}
+                        {relatorio.total_tubos_cadastrados}
                       </div>
                       <div className="text-[10px] text-emerald-600">
-                        Ref: {formatarDataBr(relatorio.data_referencia)}
+                        {relatorio.total_cadastradas} cód. completos • Ref: {formatarDataBr(relatorio.data_referencia)}
                       </div>
                     </div>
 
@@ -722,10 +721,10 @@ export default function ModalConferenciaPdfTriagem({
                         Pendentes de Cadastro
                       </div>
                       <div className="text-xl font-black text-rose-600 mt-0.5">
-                        {relatorio.total_pendentes}
+                        {relatorio.total_tubos_pendentes}
                       </div>
                       <div className="text-[10px] text-rose-500">
-                        {relatorio.total_tubos_pendentes} tubo(s) faltante(s)
+                        {relatorio.total_pendentes} código(s) com pendência
                       </div>
                     </div>
 
@@ -734,7 +733,7 @@ export default function ModalConferenciaPdfTriagem({
                         Unidades c/ Pendência
                       </div>
                       <div className="text-xl font-black text-amber-700 mt-0.5">
-                        {relatorio.unidades.filter((u) => u.total_pendentes > 0).length}
+                        {relatorio.unidades.filter((u) => u.total_tubos_pendentes > 0).length}
                         <span className="text-xs font-semibold text-slate-400">
                           {' '}
                           / {relatorio.unidades.length}
@@ -747,10 +746,10 @@ export default function ModalConferenciaPdfTriagem({
                         Matriz (MTZ)
                       </div>
                       <div className="text-xl font-black text-slate-700 mt-0.5">
-                        {relatorio.total_etiquetas_matriz}
+                        {relatorio.total_tubos_matriz}
                       </div>
                       <div className="text-[10px] text-slate-400">
-                        {relatorio.ignorar_matriz ? 'Ignorada na fila' : 'Incluída na fila'}
+                        {relatorio.total_etiquetas_matriz} cód. • {relatorio.ignorar_matriz ? 'Ignorada' : 'Incluída'}
                       </div>
                     </div>
                   </div>
@@ -825,9 +824,9 @@ export default function ModalConferenciaPdfTriagem({
                                     {un.unidade_nome}
                                   </span>
                                 </div>
-                                {un.total_pendentes > 0 ? (
+                                {un.total_tubos_pendentes > 0 ? (
                                   <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 shrink-0">
-                                    {un.total_pendentes} pend.
+                                    {un.total_tubos_pendentes} pend.
                                   </span>
                                 ) : (
                                   <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200 shrink-0">
@@ -837,8 +836,8 @@ export default function ModalConferenciaPdfTriagem({
                               </div>
                               <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
                                 <span>
-                                  PDF: <strong>{un.total_etiquetas_pdf}</strong> • Cadastradas:{' '}
-                                  <strong className="text-emerald-700">{un.total_cadastradas_amostras}</strong>
+                                  PDF: <strong>{un.total_tubos_pdf}</strong> • Cadastradas:{' '}
+                                  <strong className="text-emerald-700">{un.total_tubos_cadastrados}</strong>
                                 </span>
                                 {notifInfo && (
                                   <span className="text-emerald-700 font-semibold flex items-center gap-1">
@@ -863,7 +862,7 @@ export default function ModalConferenciaPdfTriagem({
                                   {unidadeSelecionadaObj.unidade_nome} ({unidadeSelecionadaObj.unidade_sigla})
                                 </span>
                                 <span className="text-xs text-slate-500">
-                                  • {unidadeSelecionadaObj.total_pendentes} pendente(s)
+                                  • {unidadeSelecionadaObj.total_tubos_pendentes} etiqueta(s) pendente(s) ({unidadeSelecionadaObj.total_pendentes} cód.)
                                 </span>
                               </div>
 

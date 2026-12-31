@@ -225,4 +225,47 @@ describe('conferenciaPdfTriagemService', () => {
     const csv = gerarCsvRelatorioPendencias(rel);
     expect(csv).toContain('28/12/2026 a 31/12/2026');
   });
+
+  it('contabiliza total real de etiquetas/tubos e detecta pendência parcial quando faltam tubos do mesmo código', () => {
+    const etiquetas: EtiquetaWorklabExtraida[] = [
+      {
+        codigo_etiqueta: '15820101',
+        atendimento_id: '158201',
+        paciente: 'DANIEL ALVES',
+        data_nascimento: '08/06/1992',
+        unidade_sigla: 'MTZ',
+        material: 'amarelo/soro',
+        exames: ['TROP', 'PCR'],
+        quantidade_tubos: 2,
+      },
+      {
+        codigo_etiqueta: '15820137',
+        atendimento_id: '158201',
+        paciente: 'DANIEL ALVES',
+        data_nascimento: '08/06/1992',
+        unidade_sigla: 'MTZ',
+        material: 'roxo',
+        exames: ['HG'],
+        quantidade_tubos: 1,
+      },
+    ];
+
+    // 15820101 teve apenas 1 de 2 tubos cadastrado; 15820137 teve 1 de 1 cadastrado
+    const rel = executarComparacaoSequencialPura({
+      etiquetas,
+      codigosCadastradosAmostras: new Map([
+        ['15820101', 1],
+        ['15820137', 1],
+      ]),
+      dataReferenciaIso: '2026-12-31',
+      ignorarMatriz: false,
+    });
+
+    expect(rel.total_tubos_considerados).toBe(3);
+    expect(rel.total_etiquetas_consideradas).toBe(2);
+    expect(rel.total_tubos_cadastrados).toBe(2);
+    expect(rel.total_tubos_pendentes).toBe(1);
+    expect(rel.unidades[0].etiquetas_pendentes[0].codigo_etiqueta).toBe('15820101');
+    expect(rel.unidades[0].etiquetas_pendentes[0].quantidade_tubos).toBe(1);
+  });
 });

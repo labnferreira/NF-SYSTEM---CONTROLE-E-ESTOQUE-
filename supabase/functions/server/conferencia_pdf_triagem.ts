@@ -263,7 +263,12 @@ export const aplicarHerancaUnidadeEDeduplicacao = (
       (et.atendimento_id ? nascPorAtendimento.get(et.atendimento_id) : "") ||
       "";
 
-    const chaveCodigo = et.codigo_etiqueta.toUpperCase();
+    // Se o código for apenas o atendimento_id (<=6 dígitos), inclui o material na chave para não fundir tubos diferentes do mesmo paciente
+    const codigoUpper = et.codigo_etiqueta.toUpperCase();
+    const chaveCodigo =
+      codigoUpper.length <= 6 && et.material
+        ? `${codigoUpper}__${normalizarTextoSimples(et.material)}`
+        : codigoUpper;
     const existente = porCodigo.get(chaveCodigo);
     if (!existente) {
       porCodigo.set(chaveCodigo, {
