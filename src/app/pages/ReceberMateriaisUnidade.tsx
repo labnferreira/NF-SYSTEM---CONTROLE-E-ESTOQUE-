@@ -329,16 +329,6 @@ export default function ReceberMateriaisUnidade() {
     setMostrarFormManual(false);
   };
 
-  const salvarLoteUnidade = async (lista: ProdutoUnidade[]) => {
-    const res = await fetch(`${API_BASE}/estoque-unidade/${slugAtual}/lote`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(lista),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(String(data?.error || `HTTP ${res.status}`));
-  };
-
   const finalizarEntrada = async () => {
     if (!slugAtual || salvando) return;
     try {
@@ -365,62 +355,116 @@ export default function ReceberMateriaisUnidade() {
       setErro(null);
       setFeedback(null);
 
-      let novaListaProdutos = [...items];
+      const movimentosPorId = new Map<
+        string,
+        { id: string; quantidade: number; produtoPatch: Record<string, unknown> }
+      >();
+      const itensResumoAudit: Array<{
+        id: string;
+        codigo: string;
+        nome: string;
+        classificacao?: string;
+        quantidade: number;
+        unidade: string;
+        lote: string;
+        validade: string;
+      }> = [];
+
       for (const produtoLeitura of produtosLeitura) {
         const loteEntrada = String(produtoLeitura.lote || produtoLeitura.nLote || '');
         const validadeEntradaRaw = String(produtoLeitura.validade || produtoLeitura.dVal || '').trim();
         const validadeEntrada = normalizarValidade(validadeEntradaRaw) || validadeEntradaRaw;
         const idEntrada = criarIdEstoque(String(produtoLeitura.codigo || ''), loteEntrada, validadeEntrada);
-        const index = novaListaProdutos.findIndex(
+        const produtoExistente = items.find(
           (p) =>
             p.id === idEntrada ||
             (normalizarTexto(p.codigo) === normalizarTexto(produtoLeitura.codigo) &&
               normalizarTexto(p.lote) === normalizarTexto(loteEntrada) &&
               normalizarTexto(p.validade) === normalizarTexto(validadeEntrada)),
         );
+        const idAlvo = produtoExistente?.id || idEntrada;
+        const qtdEntrada = Number(produtoLeitura.quantidade || 1) || 1;
 
-        if (index !== -1) {
-          const produtoEstoque = novaListaProdutos[index];
-          novaListaProdutos[index] = {
-            ...produtoEstoque,
-            qtdDisponivel: (produtoEstoque.qtdDisponivel || 0) + (produtoLeitura.quantidade || 1),
-            lote: loteEntrada || produtoEstoque.lote,
-            validade: validadeEntrada || produtoEstoque.validade,
-            nfeDetails: produtoLeitura,
-            emitente: emitenteAtual,
-            categoria: (produtoLeitura as any).categoria || produtoEstoque.categoria,
-            classificacao: (produtoLeitura as any).classificacao || produtoEstoque.classificacao,
-            localizacao: (produtoLeitura as any).localizacao || produtoEstoque.localizacao,
-            fornecedor: (produtoLeitura as any).fornecedor || emitenteAtual?.xNome || produtoEstoque.fornecedor,
-          };
-        } else {
-          const novoProduto: ProdutoUnidade = {
-            id: idEntrada,
-            codigo: String(produtoLeitura.codigo || ''),
-            nome: String(produtoLeitura.nome || ''),
-            categoria: (produtoLeitura as any).categoria || 'Coleta e Laboratório',
-            classificacao: (produtoLeitura as any).classificacao,
-            lote: loteEntrada,
-            localizacao: (produtoLeitura as any).localizacao || '',
-            qtdDisponivel: produtoLeitura.quantidade || 1,
-            qtdReservada: 0,
-            qtdMinima: 0,
-            validade: validadeEntrada,
-            fornecedor: (produtoLeitura as any).fornecedor || emitenteAtual?.xNome || '',
-            unidade: String(produtoLeitura.unidade || 'UN'),
-            nfeDetails: produtoLeitura,
-            emitente: emitenteAtual,
-          };
-          novaListaProdutos.push(novoProduto);
+        const patchItem: Record<string, unknown> = produtoExistente
+          ? {
+              id: idAlvo,
+              lote: loteEntrada || produtoExistente.lote,
+              validade: validadeEntrada || produtoExistente.validade,
+              nfeDetails: produtoLeitura,
+              emitente: emitenteAtual,
+              categoria: (produtoLeitura as any).categoria || produtoExistente.categoria,
+              classificacao: (produtoLeitura as any).classificacao || produtoExistente.classificacao,
+              localizacao: (produtoLeitura as any).localizacao || produtoExistente.localizacao,
+              fornecedor: (produtoLeitura as any).fornecedor || emitenteAtual?.xNome || produtoExistente.fornecedor,
+            }
+          : {
+              id: idAlvo,
+              codigo: String(produtoLeitura.codigo || ''),
+              nome: String(produtoLeitura.nome || ''),
+              categoria: (produtoLeitura as any).categoria || 'Coleta e Laboratório',
+              classificacao: (produtoLeitura as any).classificacao,
+              lote: loteEntrada,
+              localizacao: (produtoLeitura as any).localizacao || '',
+              qtdReservada: 0,
+              qtdMinima: 0,
+              validade: validadeEntrada,
+              fornecedor: (produtoLeitura as any).fornecedor || emitenteAtual?.xNome || '',
+              unidade: String(produtoLeitura.unidade || 'UN'),
+              nfeDetails: produtoLeitura,
+              emitente: emitenteAtual,
+            };
+
+        const prevMov = movimentosPorId.get(idAlvo);
+        movimentosPorId.set(idAlvo, {
+          id: idAlvo,
+          quantidade: Number((((prevMov?.quantidade || 0) + qtdEntrada)).toFixed(4)),
+          produtoPatch: patchItem,
+        });
+
+        itensResumoAudit.push({
+          id: idAlvo,
+          codigo: String(produtoLeitura.codigo || ''),
+          nome: String(produtoLeitura.nome || ''),
+          classificacao: (produtoLeitura as any).classificacao,
+          quantidade: qtdEntrada,
+          unidade: String(produtoLeitura.unidade || 'UN'),
+          lote: loteEntrada,
+          validade: validadeEntrada,
+        });
+      }
+
+      const res = await fetch(`${API_BASE}/estoque-unidade/${encodeURIComponent(slugAtual)}/movimentar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          operacao: 'entrada',
+          movimentos: Array.from(movimentosPorId.values()),
+          audit: {
+            type: 'entrada',
+            totalProdutos: produtosLeitura.length,
+            totalItensConsolidado,
+            fornecedor: emitenteAtual?.xNome,
+            itens: itensResumoAudit,
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !Array.isArray(data?.resultados)) {
+        throw new Error(String(data?.error || `HTTP ${res.status}`));
+      }
+
+      for (const r of data.resultados) {
+        const saldoAtual = Number(r?.saldoAtual ?? 0);
+        const saldoConfirmado = Number(r?.saldoConfirmado ?? r?.saldoAtual ?? 0);
+        if (r?.verificado === false || !Number.isFinite(saldoConfirmado) || Math.abs(saldoConfirmado - saldoAtual) > 0.0001) {
+          throw new Error('Divergência detectada ao reafirmar a entrada no estoque da unidade.');
         }
       }
 
-      setItems(novaListaProdutos);
-      await salvarLoteUnidade(novaListaProdutos);
       setProdutosLeitura([]);
       setEmitenteAtual(undefined);
       setModal(null);
-      setFeedback('Entrada finalizada e lançada no estoque da unidade.');
+      setFeedback('Entrada finalizada e reafirmada no estoque da unidade.');
       await carregar();
     } catch (e) {
       setErro(formatarErro(e));

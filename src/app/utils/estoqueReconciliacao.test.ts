@@ -191,4 +191,59 @@ describe('estoqueReconciliacao', () => {
     expect(diagnosticarItensEventoHistorico(saidaAntiga, estoqueAtual, eventos)[0].status).toBe('ok');
     expect(mapearDivergenciasPorEvento(eventos, estoqueAtual).get('ev-saida-antiga')).toBeUndefined();
   });
+
+  it('nunca marca movimentação confirmada e reafirmada no servidor (verificadoServidor) como divergente mesmo se o saldo mudar depois', () => {
+    const estoqueAtualVazio: typeof produtosEstoque = [];
+    const estoqueAtualSemBaixa = [
+      { id: 'p-1', codigo: 'ANT-2', nome: 'ANTI B', qtdDisponivel: 10, unidade: 'CX', lote: 'L1' },
+    ];
+
+    const entradaVerificada: EstoqueHistoricoEvento = {
+      id: 'ev-verif-ent',
+      type: 'estoque_entrada_registrada',
+      verificadoServidor: true,
+      at: '2026-12-30T10:00:00.000Z',
+      itens: [
+        { id: 'p-x', codigo: 'ANT-1', nome: 'ANTI A', quantidade: 2, unidade: 'UN', lote: '00', quantidadeAnterior: 0, quantidadeAtual: 2, verificadoServidor: true },
+      ],
+    };
+
+    const saidaVerificada: EstoqueHistoricoEvento = {
+      id: 'ev-verif-sai',
+      type: 'estoque_movimentacao_registrada',
+      movimento: 'saida',
+      verificadoServidor: true,
+      at: '2026-12-30T10:05:00.000Z',
+      itens: [
+        { id: 'p-1', codigo: 'ANT-2', nome: 'ANTI B', quantidade: 2, unidade: 'CX', lote: 'L1', quantidadeAnterior: 10, quantidadeAtual: 8, verificadoServidor: true },
+      ],
+    };
+
+    expect(diagnosticarItensEventoHistorico(entradaVerificada, estoqueAtualVazio, [entradaVerificada])[0].status).toBe('ok');
+    expect(mapearDivergenciasPorEvento([entradaVerificada], estoqueAtualVazio).get('ev-verif-ent')).toBeUndefined();
+
+    expect(diagnosticarItensEventoHistorico(saidaVerificada, estoqueAtualSemBaixa, [saidaVerificada])[0].status).toBe('ok');
+    expect(mapearDivergenciasPorEvento([saidaVerificada], estoqueAtualSemBaixa).get('ev-verif-sai')).toBeUndefined();
+  });
+
+  it('reconhece edição de código/lote via idAnterior/codigoAnterior/loteAnterior evitando falsa divergência na entrada anterior', () => {
+    const entradaOriginal: EstoqueHistoricoEvento = {
+      id: 'ev-ent-edit',
+      type: 'estoque_entrada_registrada',
+      at: '2026-12-28T10:00:00.000Z',
+      itens: [{ id: 'old-id', codigo: 'COD-OLD', nome: 'REAGENTE X', quantidade: 4, unidade: 'CX', lote: 'L-OLD' }],
+    };
+    const edicaoLotePosterior: EstoqueHistoricoEvento = {
+      id: 'ev-edit-lote',
+      type: 'estoque_lote_atualizado',
+      origem: 'edicao_lote',
+      at: '2026-12-29T10:00:00.000Z',
+      itens: [{ id: 'new-id', idAnterior: 'old-id', codigo: 'COD-NEW', codigoAnterior: 'COD-OLD', nome: 'REAGENTE X', quantidade: 4, unidade: 'CX', lote: 'L-NEW', loteAnterior: 'L-OLD' }],
+    };
+
+    const estoqueRenomeado = [{ id: 'new-id', codigo: 'COD-NEW', nome: 'REAGENTE X', qtdDisponivel: 0, unidade: 'CX', lote: 'L-NEW' }];
+    const eventos = [entradaOriginal, edicaoLotePosterior];
+    expect(diagnosticarItensEventoHistorico(entradaOriginal, estoqueRenomeado, eventos)[0].status).toBe('ok');
+    expect(mapearDivergenciasPorEvento(eventos, estoqueRenomeado).get('ev-ent-edit')).toBeUndefined();
+  });
 });

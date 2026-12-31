@@ -56,7 +56,43 @@ describe('EstoqueGrupoItensModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    vi.mocked(supabaseResilience.fetchSupabaseJson).mockResolvedValue({ data: { ok: true } } as any);
+    vi.mocked(supabaseResilience.fetchSupabaseJson).mockImplementation(async (path, init) => {
+      if (path === '/produtos/movimentar' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body || '{}'));
+        const operacao = body.operacao;
+        const mov = body.movimentos?.[0] || {};
+        const saldoAnt = Number(body?.audit?.quantidadeAnterior ?? 0) || 0;
+        const qtdMov = Number(mov.quantidade ?? 0) || 0;
+        const saldoAtual =
+          operacao === 'entrada'
+            ? Number((saldoAnt + qtdMov).toFixed(4))
+            : operacao === 'saida'
+              ? Number(Math.max(0, saldoAnt - qtdMov).toFixed(4))
+              : qtdMov;
+        const prodPatch = mov.produtoPatch && typeof mov.produtoPatch === 'object' ? mov.produtoPatch : {};
+        return {
+          data: {
+            ok: true,
+            verificado: true,
+            resultados: [
+              {
+                id: mov.id,
+                saldoAnterior: saldoAnt,
+                saldoAtual,
+                saldoConfirmado: saldoAtual,
+                verificado: true,
+                produto: {
+                  ...prodPatch,
+                  id: mov.id,
+                  qtdDisponivel: saldoAtual,
+                },
+              },
+            ],
+          },
+        } as any;
+      }
+      return { data: { ok: true } } as any;
+    });
   });
 
   it('exibe todos os itens vinculados ao grupo com seus saldos e unidades corretas', () => {
@@ -573,18 +609,18 @@ describe('EstoqueGrupoItensModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /Confirmar Saída/i }));
 
     await waitFor(() => {
-      const loteCall = vi
+      const movCall = vi
         .mocked(supabaseResilience.fetchSupabaseJson)
-        .mock.calls.find(([path, init]) => path === '/produtos/lote' && init?.method === 'POST');
-      expect(loteCall).toBeDefined();
-      const body = JSON.parse(String(loteCall?.[1]?.body || '{}'));
-      expect(body.produtos).toHaveLength(1);
-      expect(body.produtos[0]).toEqual(
-        expect.objectContaining({
+        .mock.calls.find(([path, init]) => path === '/produtos/movimentar' && init?.method === 'POST');
+      expect(movCall).toBeDefined();
+      const body = JSON.parse(String(movCall?.[1]?.body || '{}'));
+      expect(body.operacao).toBe('saida');
+      expect(body.movimentos).toEqual([
+        {
           id: '304_0024__08929b0813__31_10_2027',
-          qtdDisponivel: 3,
-        }),
-      );
+          quantidade: 2,
+        },
+      ]);
     });
 
     expect(onProdutosAtualizadosMock).toHaveBeenCalledWith(

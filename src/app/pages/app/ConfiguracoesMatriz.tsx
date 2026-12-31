@@ -16,9 +16,11 @@ import {
   DEFAULT_ORGANIZATIONAL_LEVELS,
   normalizeOrganizationalLevels,
   getOrganizationalLevelPermissions,
+  getOrganizationalLevelPermissionsMap,
   saveOrganizationalLevelPermissions,
   removeOrganizationalLevelPermissions,
   saveUserPermissionsOverride,
+  syncPermissionsConfigFromCloud,
   type OrganizationalLevelRulesMap,
   normalizeOrganizationalLevelRules,
   getOrganizationalLevelRulesMap,
@@ -204,6 +206,12 @@ export default function ConfiguracoesMatriz() {
           ...form,
           organizationalLevels: next,
           organizationalLevelRules: nextRules,
+          organizationalLevelPermissions: getOrganizationalLevelPermissionsMap(),
+          updatedLevelPermission: {
+            levelName: nomeLimpo,
+            ...(nomeNivelOriginalModal ? { previousLevelName: nomeNivelOriginalModal } : {}),
+            permissions: permissoesNivelModal,
+          },
         };
         const matriz = await salvarMinhaMatrizConfiguracao(payload);
         const niveles = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
@@ -376,6 +384,7 @@ export default function ConfiguracoesMatriz() {
       try {
         setLoading(true);
         setError(null);
+        await syncPermissionsConfigFromCloud().catch(() => false);
         const matriz = await buscarMinhaMatrizConfiguracao();
         const niveles = normalizeOrganizationalLevels((matriz as any)?.organizationalLevels);
         const serverRules = normalizeOrganizationalLevelRules((matriz as any)?.organizationalLevelRules);

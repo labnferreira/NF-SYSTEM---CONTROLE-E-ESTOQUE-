@@ -113,16 +113,17 @@ const itemBateComOutroItem = (
   candidato: EstoqueHistoricoItem,
   produtoAlvo: ProdutoReconciliacaoRef | null,
 ): boolean => {
-  if (produtoAlvo?.id && candidato.id && String(candidato.id).trim() === produtoAlvo.id) return true;
-  if (alvo.id && candidato.id && String(alvo.id).trim() === String(candidato.id).trim()) return true;
+  const candIds = [candidato.id, candidato.idAnterior].map((v) => String(v || '').trim()).filter(Boolean);
+  if (produtoAlvo?.id && candIds.includes(produtoAlvo.id)) return true;
+  if (alvo.id && candIds.includes(String(alvo.id).trim())) return true;
 
   const codAlvo = norm(alvo.codigo || produtoAlvo?.codigo);
-  const codCand = norm(candidato.codigo);
+  const candCods = [candidato.codigo, candidato.codigoAnterior].map(norm).filter(Boolean);
   const loteAlvo = norm(alvo.lote || produtoAlvo?.lote);
-  const loteCand = norm(candidato.lote);
+  const candLotes = [candidato.lote, candidato.loteAnterior].map(norm).filter(Boolean);
 
-  if (codAlvo && codCand && codAlvo === codCand) {
-    if (loteAlvo && loteCand) return loteAlvo === loteCand;
+  if (codAlvo && candCods.includes(codAlvo)) {
+    if (loteAlvo && candLotes.length > 0) return candLotes.includes(loteAlvo);
     return true;
   }
 
@@ -130,7 +131,7 @@ const itemBateComOutroItem = (
   const nomeCand = norm(candidato.nome);
   if (nomeAlvo && nomeCand && Math.min(nomeAlvo.length, nomeCand.length) >= 4) {
     if (nomeAlvo === nomeCand || nomeAlvo.includes(nomeCand) || nomeCand.includes(nomeAlvo)) {
-      if (loteAlvo && loteCand) return loteAlvo === loteCand;
+      if (loteAlvo && candLotes.length > 0) return candLotes.includes(loteAlvo);
       return true;
     }
   }
@@ -197,6 +198,20 @@ export const diagnosticarItensEventoHistorico = <T extends ProdutoReconciliacaoR
       };
     }
 
+    if (Boolean(evento.verificadoServidor) || Boolean(item.verificadoServidor)) {
+      return {
+        item,
+        itemKey,
+        tipoEvento,
+        produtoAtual,
+        saldoAtual,
+        quantidadeEvento,
+        status: 'ok',
+        motivo: 'Movimentação absoluta confirmada e reafirmada no servidor.',
+        jaReconciliado: false,
+      };
+    }
+
     // Verifica movimentações posteriores para o mesmo item para evitar falsos positivos
     const eventosPosteriores = todosEventosHistorico.filter((ev) => {
       if ((ev.id || `${ev.type}-${ev.at}`) === eventoId) return false;
@@ -214,6 +229,9 @@ export const diagnosticarItensEventoHistorico = <T extends ProdutoReconciliacaoR
         ev.type === 'solicitacao_enviada';
       if (!isSaidaEvento) return false;
       const evItens = normalizarItensHistorico(ev.itens);
+      if (evItens.length === 0 && (ev.type === 'estoque_produto_excluido' || ev.type === 'estoque_lote_atualizado') && !ev.produtoId) {
+        return true;
+      }
       if (evItens.length === 0 && produtoAtual && ev.produtoId === produtoAtual.id) return true;
       return evItens.some((cand) => itemBateComOutroItem(item, cand, produtoAtual));
     });
@@ -226,11 +244,37 @@ export const diagnosticarItensEventoHistorico = <T extends ProdutoReconciliacaoR
         ev.type === 'estoque_lote_atualizado';
       if (!isEntradaEvento) return false;
       const evItens = normalizarItensHistorico(ev.itens);
+      if (evItens.length === 0 && (ev.type === 'estoque_produto_excluido' || ev.type === 'estoque_lote_atualizado') && !ev.produtoId) {
+        return true;
+      }
       if (evItens.length === 0 && produtoAtual && ev.produtoId === produtoAtual.id) return true;
       return evItens.some((cand) => itemBateComOutroItem(item, cand, produtoAtual));
     });
 
     if (tipoEvento === 'entrada') {
+      const saldoAnteriorEntrada = item.quantidadeAnterior !== undefined ? Number(item.quantidadeAnterior) : undefined;
+      const saldoAtualEntrada = item.quantidadeAtual !== undefined ? Number(item.quantidadeAtual) : undefined;
+      const entradaComDeltaGravado =
+        saldoAnteriorEntrada !== undefined &&
+        saldoAtualEntrada !== undefined &&
+        Number.isFinite(saldoAnteriorEntrada) &&
+        Number.isFinite(saldoAtualEntrada) &&
+        saldoAtualEntrada >= saldoAnteriorEntrada + quantidadeEvento - 0.0001;
+
+      if (entradaComDeltaGravado) {
+        return {
+          item,
+          itemKey,
+          tipoEvento,
+          produtoAtual,
+          saldoAtual,
+          quantidadeEvento,
+          status: 'ok',
+          motivo: `Entrada confirmada (${saldoAnteriorEntrada} → ${saldoAtualEntrada} ${unidadeLabel}).`,
+          jaReconciliado: false,
+        };
+      }
+
       if (!produtoAtual) {
         if (teveSaidaPosterior) {
           return {
@@ -300,6 +344,10 @@ export const diagnosticarItensEventoHistorico = <T extends ProdutoReconciliacaoR
     // tipoEvento === 'saida'
     const saldoAnterior = item.quantidadeAnterior !== undefined ? Number(item.quantidadeAnterior) : undefined;
     const saldoEsperado = item.quantidadeAtual !== undefined ? Number(item.quantidadeAtual) : undefined;
+    const quantidadeBaixaRef =
+      item.quantidadeEstoque !== undefined && Number.isFinite(Number(item.quantidadeEstoque)) && Number(item.quantidadeEstoque) > 0
+        ? Number(item.quantidadeEstoque)
+        : quantidadeEvento;
 
     if (
       produtoAtual &&
@@ -322,11 +370,11 @@ export const diagnosticarItensEventoHistorico = <T extends ProdutoReconciliacaoR
         motivo: `Baixa de ${quantidadeEvento} ${unidadeLabel} não abateu o saldo (ainda em ${saldoAtual}, esperado ${saldoEsperado}).`,
         jaReconciliado: false,
         acaoSugerida:
-          saldoAtual >= quantidadeEvento
+          saldoAtual >= quantidadeBaixaRef
             ? {
                 operacao: 'saida',
-                quantidade: quantidadeEvento,
-                label: `Reaplicar (-${quantidadeEvento})`,
+                quantidade: quantidadeBaixaRef,
+                label: `Reaplicar (-${quantidadeBaixaRef})`,
               }
             : undefined,
       };
@@ -350,11 +398,11 @@ export const diagnosticarItensEventoHistorico = <T extends ProdutoReconciliacaoR
         motivo: `Saldo atual (${saldoAtual} ${unidadeLabel}) está acima do esperado após a baixa (${saldoEsperado} ${unidadeLabel}).`,
         jaReconciliado: false,
         acaoSugerida:
-          saldoAtual >= quantidadeEvento
+          saldoAtual >= quantidadeBaixaRef
             ? {
                 operacao: 'saida',
-                quantidade: quantidadeEvento,
-                label: `Reaplicar (-${quantidadeEvento})`,
+                quantidade: quantidadeBaixaRef,
+                label: `Reaplicar (-${quantidadeBaixaRef})`,
               }
             : undefined,
       };
@@ -444,18 +492,24 @@ export const mapearDivergenciasPorEvento = <T extends ProdutoReconciliacaoRef>(
     const chaves: string[] = [];
     if (prod?.id) chaves.push(`id:${prod.id}`);
     if (item.id) chaves.push(`id:${String(item.id).trim()}`);
-    const cod = norm(item.codigo || prod?.codigo);
-    const lote = norm(item.lote || prod?.lote);
+    if (item.idAnterior) chaves.push(`id:${String(item.idAnterior).trim()}`);
+    const codigos = Array.from(new Set([norm(item.codigo), norm(item.codigoAnterior), norm(prod?.codigo)].filter(Boolean)));
+    const lotes = Array.from(new Set([norm(item.lote), norm(item.loteAnterior), norm(prod?.lote)].filter(Boolean)));
     const nome = norm(item.nome || prod?.nome);
-    if (cod && lote) {
-      chaves.push(`cl:${cod}|${lote}`);
-    } else if (cod) {
-      chaves.push(`c_nolote:${cod}`);
+    for (const cod of codigos) {
+      if (lotes.length > 0) {
+        for (const lote of lotes) chaves.push(`cl:${cod}|${lote}`);
+      } else {
+        chaves.push(`c_nolote:${cod}`);
+      }
+      chaves.push(`c_any:${cod}`);
     }
-    if (cod) chaves.push(`c_any:${cod}`);
     if (nome && nome.length >= 4) {
-      if (lote) chaves.push(`nl:${nome}|${lote}`);
-      else chaves.push(`n_nolote:${nome}`);
+      if (lotes.length > 0) {
+        for (const lote of lotes) chaves.push(`nl:${nome}|${lote}`);
+      } else {
+        chaves.push(`n_nolote:${nome}`);
+      }
     }
     for (const k of chaves) {
       const prev = mapa.get(k) || 0;
@@ -515,6 +569,9 @@ export const mapearDivergenciasPorEvento = <T extends ProdutoReconciliacaoRef>(
       if (itens.length === 0 && ev.produtoId) {
         const prev = maxTsSaidaPorChave.get(`id:${ev.produtoId}`) || 0;
         if (ts > prev) maxTsSaidaPorChave.set(`id:${ev.produtoId}`, ts);
+      } else if (itens.length === 0 && (ev.type === 'estoque_produto_excluido' || ev.type === 'estoque_lote_atualizado')) {
+        const prev = maxTsSaidaPorChave.get('global:all') || 0;
+        if (ts > prev) maxTsSaidaPorChave.set('global:all', ts);
       } else {
         for (const it of itens) {
           registrarChavesTs(maxTsSaidaPorChave, it, localizarRapido(it), ts);
@@ -535,6 +592,7 @@ export const mapearDivergenciasPorEvento = <T extends ProdutoReconciliacaoRef>(
 
   // 3. Conta divergências por evento em O(H)
   for (const ev of eventos) {
+    if (ev.verificadoServidor) continue;
     const tipo = classificarTipoEventoReconciliacao(ev);
     if (tipo === 'outro') continue;
     const evId = String(ev.id || `${ev.type}-${ev.at}`);
@@ -544,6 +602,7 @@ export const mapearDivergenciasPorEvento = <T extends ProdutoReconciliacaoRef>(
 
     for (let i = 0; i < itens.length; i++) {
       const item = itens[i];
+      if (item.verificadoServidor) continue;
       const qtd = Number(item.quantidade ?? 0) || 0;
       if (qtd <= 0) continue;
       const itemKey = construirChaveItemReconciliacao(item, i);
@@ -553,11 +612,23 @@ export const mapearDivergenciasPorEvento = <T extends ProdutoReconciliacaoRef>(
       const saldoAtual = prod ? Number(prod.qtdDisponivel ?? 0) || 0 : 0;
 
       if (tipo === 'entrada') {
+        const saldoAntEntrada = item.quantidadeAnterior !== undefined ? Number(item.quantidadeAnterior) : undefined;
+        const saldoAtualEntrada = item.quantidadeAtual !== undefined ? Number(item.quantidadeAtual) : undefined;
+        if (
+          saldoAntEntrada !== undefined &&
+          saldoAtualEntrada !== undefined &&
+          Number.isFinite(saldoAntEntrada) &&
+          Number.isFinite(saldoAtualEntrada) &&
+          saldoAtualEntrada >= saldoAntEntrada + qtd - 0.0001
+        ) {
+          continue;
+        }
+        const teveBaixaGlobal = (maxTsSaidaPorChave.get('global:all') || 0) > ts;
         if (!prod) {
-          if (!temTsPosterior(maxTsSaidaPorChave, item, prod, ts)) {
+          if (!teveBaixaGlobal && !temTsPosterior(maxTsSaidaPorChave, item, prod, ts)) {
             count += 1;
           }
-        } else if (saldoAtual < qtd && !temTsPosterior(maxTsSaidaPorChave, item, prod, ts)) {
+        } else if (saldoAtual < qtd && !teveBaixaGlobal && !temTsPosterior(maxTsSaidaPorChave, item, prod, ts)) {
           count += 1;
         }
       } else {

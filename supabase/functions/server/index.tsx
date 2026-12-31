@@ -346,10 +346,101 @@ const normalizeOrganizationalLevelRules = (value: unknown) => {
   }
   return result;
 };
-const buildPermissionsFromOrganizationalLevel = (level: string) => {
-  const rights = buildRightsFromOrganizationalLevel(level);
+const KV_LEVEL_PERMISSIONS_KEY = "global:config:organizational_level_permissions";
+const KV_USER_PERMISSIONS_KEY = "global:config:user_permissions_override";
+const normalizeOrganizationalLevelPermissionsMap = (value: unknown) => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {} as Record<string, Record<string, ReturnType<typeof normalizeCrudPermission>>>;
+  }
+  const result: Record<string, Record<string, ReturnType<typeof normalizeCrudPermission>>> = {};
+  for (const [rawLevel, rawRights] of Object.entries(value as Record<string, any>)) {
+    const levelKey = String(rawLevel || "").trim().toLowerCase();
+    if (!levelKey || !rawRights || typeof rawRights !== "object" || Array.isArray(rawRights)) continue;
+    result[levelKey] = normalizeRights(rawRights);
+  }
+  return result;
+};
+const loadCloudPermissionConfigs = async () => {
+  const [levelPermsRaw, userOverridesRaw] = await Promise.all([
+    hubKv.get(KV_LEVEL_PERMISSIONS_KEY).catch(() => null),
+    hubKv.get(KV_USER_PERMISSIONS_KEY).catch(() => null),
+  ]);
   return {
-    manageStock: Boolean(rights["estoque"]?.write || rights["estoque-config"]?.write),
+    levelPermsMap: normalizeOrganizationalLevelPermissionsMap(levelPermsRaw),
+    userOverridesMap: normalizeOrganizationalLevelPermissionsMap(userOverridesRaw),
+  };
+};
+const resolveEffectiveUserPermissions = async (
+  user: any,
+  preloaded?: {
+    levelPermsMap?: Record<string, Record<string, ReturnType<typeof normalizeCrudPermission>>>;
+    userOverridesMap?: Record<string, Record<string, ReturnType<typeof normalizeCrudPermission>>>;
+    matrizBySlug?: Map<string, any>;
+  },
+) => {
+  const basePermissions = normalizePermissions(user?.permissions);
+  const email = normalizeEmail(String(user?.email || ""));
+  const levelKey = String(user?.organizationalLevel || "").trim().toLowerCase();
+  const configs = preloaded?.levelPermsMap && preloaded?.userOverridesMap
+    ? { levelPermsMap: preloaded.levelPermsMap, userOverridesMap: preloaded.userOverridesMap }
+    : await loadCloudPermissionConfigs();
+
+  let matrizLevelPerms: Record<string, Record<string, ReturnType<typeof normalizeCrudPermission>>> = {};
+  const matrizSlug = normalizeSlug(String(user?.matrizSlug || ""));
+  if (matrizSlug && levelKey) {
+    let matrizObj = preloaded?.matrizBySlug?.get(matrizSlug);
+    if (matrizObj === undefined) {
+      matrizObj = await getMatrizBySlug(matrizSlug).catch(() => null);
+      preloaded?.matrizBySlug?.set(matrizSlug, matrizObj);
+    }
+    matrizLevelPerms = normalizeOrganizationalLevelPermissionsMap((matrizObj as any)?.organizationalLevelPermissions);
+  }
+
+  const userOverride = email ? configs.userOverridesMap[email] : undefined;
+  const hasUserOverride = Boolean(userOverride && Object.keys(userOverride).length > 0);
+  const hasCustomServerUserOverride = Boolean((user?.permissions as any)?.isCustomOverride && Object.keys(basePermissions.rights).length > 0);
+  const customLevelRights = levelKey
+    ? (matrizLevelPerms[levelKey] || configs.levelPermsMap[levelKey])
+    : undefined;
+  const hasCustomLevelRights = Boolean(customLevelRights && Object.keys(customLevelRights).length > 0);
+  const hasStoredUserRights = Object.keys(basePermissions.rights).length > 0;
+
+  let resolvedRights: Record<string, ReturnType<typeof normalizeCrudPermission>>;
+  if (hasCustomServerUserOverride) {
+    resolvedRights = basePermissions.rights;
+  } else if (hasUserOverride) {
+    resolvedRights = userOverride!;
+  } else if (hasCustomLevelRights) {
+    resolvedRights = customLevelRights!;
+  } else if (hasStoredUserRights) {
+    resolvedRights = basePermissions.rights;
+  } else {
+    resolvedRights = buildRightsFromOrganizationalLevel(String(user?.organizationalLevel || ""));
+  }
+
+  const estoqueRight = resolvedRights["estoque"];
+  const manageStock = Boolean(
+    estoqueRight
+      ? (estoqueRight.write || estoqueRight.delete)
+      : (basePermissions.manageStock || resolvedRights?.["estoque-config"]?.write),
+  );
+
+  return {
+    manageStock,
+    canSendSameDayBox: basePermissions.canSendSameDayBox,
+    rights: resolvedRights,
+  };
+};
+const buildPermissionsFromOrganizationalLevel = async (level: string, matrizConfig?: any) => {
+  const levelKey = String(level || "").trim().toLowerCase();
+  const matrizLevelPerms = normalizeOrganizationalLevelPermissionsMap((matrizConfig as any)?.organizationalLevelPermissions);
+  const { levelPermsMap } = await loadCloudPermissionConfigs();
+  const customRights = levelKey ? (matrizLevelPerms[levelKey] || levelPermsMap[levelKey]) : undefined;
+  const rights = customRights && Object.keys(customRights).length > 0
+    ? customRights
+    : buildRightsFromOrganizationalLevel(level);
+  return {
+    manageStock: Boolean(rights["estoque"]?.write || rights["estoque"]?.delete || rights["estoque-config"]?.write),
     rights,
   };
 };
@@ -365,8 +456,8 @@ const getActorMatrizSlug = async (actor: any) => {
 const canManageStock = async (actor: any) => {
   if (actor?.role === "gestor" || actor?.role === "admin") return true;
   const actorUser = await getActorUser(actor);
-  const permissions = normalizePermissions(actorUser?.permissions);
-  if (permissions.manageStock || permissions.rights?.estoque?.write) return true;
+  const effective = await resolveEffectiveUserPermissions(actorUser);
+  if (effective.manageStock || effective.rights?.estoque?.write || effective.rights?.estoque?.delete) return true;
   return await canAccessModule(actor, "estoque", "write");
 };
 const canAccessModule = async (
@@ -379,29 +470,21 @@ const canAccessModule = async (
     return false;
   }
   const actorUser = await getActorUser(actor);
-  const permissions = normalizePermissions(actorUser?.permissions);
+  const effective = await resolveEffectiveUserPermissions(actorUser);
   const normalizedKey = normalizeSlug(String(moduleKey || "").replace(/_/g, "-"));
 
-  // 1. Permissões explícitas no cadastro do usuário
-  const userRight = permissions.rights?.[normalizedKey];
-  if (userRight) {
-    if (action === "delete") return Boolean(userRight.delete);
-    if (action === "write") return Boolean(userRight.write || userRight.delete);
-    return Boolean(userRight.read || userRight.write || userRight.delete);
+  const resolvedRight = effective.rights?.[normalizedKey];
+  if (resolvedRight) {
+    if (action === "delete") return Boolean(resolvedRight.delete);
+    if (action === "write") return Boolean(resolvedRight.write || resolvedRight.delete);
+    return Boolean(resolvedRight.read || resolvedRight.write || resolvedRight.delete);
   }
 
-  // 2. Permissões calculadas a partir do nível organizacional do usuário (se houver)
-  if (actorUser?.organizationalLevel) {
-    const levelRights = buildRightsFromOrganizationalLevel(String(actorUser.organizationalLevel));
-    const levelRight = levelRights[normalizedKey];
-    if (levelRight) {
-      if (action === "delete") return Boolean(levelRight.delete);
-      if (action === "write") return Boolean(levelRight.write || levelRight.delete);
-      return Boolean(levelRight.read || levelRight.write || levelRight.delete);
-    }
+  if (normalizedKey === "estoque" && action === "write" && effective.manageStock) {
+    return true;
   }
 
-  // 3. Fallback padrão de leitura por role
+  // Fallback padrão de leitura por role
   const roleFallback: Record<string, string[]> = {
     auditoria: ["inicio", "estoque", "solicitacoes", "configuracoes"],
     tecnico: ["inicio", "exames", "laudos", "equipamentos", "configuracoes"],
@@ -541,6 +624,10 @@ const toStockAuditItem = (item: any): StockAuditItem => ({
       : item?.qtdDisponivel !== undefined && Number.isFinite(Number(item.qtdDisponivel))
         ? Number(item.qtdDisponivel)
         : undefined,
+  quantidadeEstoque:
+    item?.quantidadeEstoque !== undefined && Number.isFinite(Number(item.quantidadeEstoque))
+      ? Number(item.quantidadeEstoque)
+      : undefined,
   unidade: item?.unidade ? String(item.unidade) : undefined,
   lote: item?.lote ? String(item.lote) : undefined,
   validade: item?.validade ? String(item.validade) : undefined,
@@ -552,6 +639,14 @@ const toStockAuditItem = (item: any): StockAuditItem => ({
     item?.quantidadeAtual !== undefined && Number.isFinite(Number(item.quantidadeAtual))
       ? Number(item.quantidadeAtual)
       : undefined,
+  saldoConfirmado:
+    item?.saldoConfirmado !== undefined && Number.isFinite(Number(item.saldoConfirmado))
+      ? Number(item.saldoConfirmado)
+      : undefined,
+  verificadoServidor: Boolean(item?.verificadoServidor),
+  idAnterior: item?.idAnterior ? String(item.idAnterior) : undefined,
+  codigoAnterior: item?.codigoAnterior ? String(item.codigoAnterior) : undefined,
+  loteAnterior: item?.loteAnterior ? String(item.loteAnterior) : undefined,
 });
 const sanitizeStockAuditItems = (items: any) => {
   if (!items) return [];
@@ -624,6 +719,7 @@ const writeStockAuditFromMeta = async (args: {
             ? Number(args.auditMeta.totalItensConsolidado)
             : undefined,
         fornecedor: args.auditMeta?.fornecedor ? String(args.auditMeta.fornecedor) : undefined,
+        verificadoServidor: Boolean(args.auditMeta?.verificadoServidor),
         itens,
         actor: args.actor,
       },
@@ -648,6 +744,7 @@ const writeStockAuditFromMeta = async (args: {
         quantidade: Number(args.auditMeta?.quantidade || 0),
         quantidadeAnterior: Number(args.auditMeta?.quantidadeAnterior || 0),
         quantidadeAtual: Number(args.auditMeta?.quantidadeAtual || 0),
+        verificadoServidor: Boolean(args.auditMeta?.verificadoServidor),
         justificativa: args.auditMeta?.justificativa ? String(args.auditMeta.justificativa) : undefined,
         itens,
         actor: args.actor,
@@ -1366,6 +1463,9 @@ app.post("/server/usuarios/login", async (c) => {
 
     const matrizSlug = String(usuario?.matrizSlug || "").trim();
     const matriz = matrizSlug ? await getMatrizBySlug(matrizSlug) : null;
+    const effectivePermissions = await resolveEffectiveUserPermissions(usuario, {
+      matrizBySlug: matrizSlug ? new Map([[normalizeSlug(matrizSlug), matriz]]) : undefined,
+    });
 
     return c.json({
       ok: true,
@@ -1380,7 +1480,7 @@ app.post("/server/usuarios/login", async (c) => {
         matrizGestorNome: String(matriz?.gestorNome || ""),
         matrizCodigo: usuario.matrizCodigo ? String(usuario.matrizCodigo) : undefined,
         organizationalLevel: usuario.organizationalLevel ? String(usuario.organizationalLevel) : undefined,
-        permissions: normalizePermissions(usuario?.permissions),
+        permissions: effectivePermissions,
       },
     });
   } catch (err) {
@@ -1456,6 +1556,7 @@ app.get("/server/matriz/me", async (c) => {
           ? (matriz as any).organizationalLevels.map((item: any) => String(item || '').trim()).filter(Boolean)
           : [],
         organizationalLevelRules: normalizeOrganizationalLevelRules((matriz as any)?.organizationalLevelRules),
+        organizationalLevelPermissions: normalizeOrganizationalLevelPermissionsMap((matriz as any)?.organizationalLevelPermissions),
         createdAt: matriz?.createdAt ? String(matriz.createdAt) : undefined,
       },
     });
@@ -1523,6 +1624,16 @@ app.put("/server/matriz/me", async (c) => {
     const organizationalLevelRules = body?.organizationalLevelRules !== undefined
       ? normalizeOrganizationalLevelRules(body.organizationalLevelRules)
       : null;
+    const organizationalLevelPermissions = body?.organizationalLevelPermissions !== undefined
+      ? normalizeOrganizationalLevelPermissionsMap(body.organizationalLevelPermissions)
+      : null;
+    const updatedLevelPermission = body?.updatedLevelPermission && typeof body.updatedLevelPermission === "object"
+      ? {
+          levelName: String(body.updatedLevelPermission.levelName || "").trim(),
+          previousLevelName: String(body.updatedLevelPermission.previousLevelName || "").trim(),
+          permissions: normalizeRights(body.updatedLevelPermission.permissions),
+        }
+      : null;
 
     if (nome.length < 3 || nome.length > 100) return c.json({ error: "Nome da matriz inválido." }, 400);
     if (!cidade || cidade.length < 2) return c.json({ error: "Cidade inválida." }, 400);
@@ -1555,10 +1666,63 @@ app.put("/server/matriz/me", async (c) => {
       logoUrl,
       organizationalLevels: organizationalLevels ?? (matrizAtual as any)?.organizationalLevels ?? [],
       organizationalLevelRules: organizationalLevelRules ?? normalizeOrganizationalLevelRules((matrizAtual as any)?.organizationalLevelRules),
+      organizationalLevelPermissions:
+        organizationalLevelPermissions ??
+        normalizeOrganizationalLevelPermissionsMap((matrizAtual as any)?.organizationalLevelPermissions),
       updatedAt: new Date().toISOString(),
     };
 
     await hubKv.set(matrizKey(matrizSlug), matrizAtualizada);
+    if (organizationalLevelPermissions) {
+      const existingGlobalLevels = normalizeOrganizationalLevelPermissionsMap(
+        await hubKv.get(KV_LEVEL_PERMISSIONS_KEY).catch(() => null),
+      );
+      await hubKv.set(KV_LEVEL_PERMISSIONS_KEY, {
+        ...existingGlobalLevels,
+        ...organizationalLevelPermissions,
+      });
+    }
+    if (updatedLevelPermission?.levelName) {
+      const targetLevels = new Set([
+        updatedLevelPermission.levelName.toLowerCase(),
+        ...(updatedLevelPermission.previousLevelName ? [updatedLevelPermission.previousLevelName.toLowerCase()] : []),
+      ]);
+      const levelRights = updatedLevelPermission.permissions;
+      const levelManageStock = Boolean(levelRights?.estoque?.write || levelRights?.estoque?.delete);
+      const userEntries = await hubKv.getByPrefix("usuario:").catch(() => []);
+      const existingUserOverrides = normalizeOrganizationalLevelPermissionsMap(
+        await hubKv.get(KV_USER_PERMISSIONS_KEY).catch(() => null),
+      );
+      let overridesChanged = false;
+      for (const rawEntry of userEntries) {
+        const u = typeof rawEntry === "string"
+          ? (() => { try { return JSON.parse(rawEntry); } catch { return null; } })()
+          : rawEntry;
+        if (!u || normalizeSlug(String(u?.matrizSlug || "")) !== matrizSlug) continue;
+        if (String(u?.role || "") === "gestor" || String(u?.role || "") === "admin") continue;
+        const uLevel = String(u?.organizationalLevel || "").trim().toLowerCase();
+        const uEmail = normalizeEmail(String(u?.email || ""));
+        if (!uEmail || !targetLevels.has(uLevel)) continue;
+        const uAtualizado = {
+          ...u,
+          organizationalLevel: updatedLevelPermission.levelName,
+          permissions: {
+            ...normalizePermissions(u?.permissions),
+            manageStock: levelManageStock,
+            rights: levelRights,
+            isCustomOverride: false,
+            updatedAt: new Date().toISOString(),
+          },
+          updatedAt: new Date().toISOString(),
+        };
+        await hubKv.set(emailKey(uEmail), uAtualizado);
+        existingUserOverrides[uEmail] = levelRights;
+        overridesChanged = true;
+      }
+      if (overridesChanged) {
+        await hubKv.set(KV_USER_PERMISSIONS_KEY, existingUserOverrides);
+      }
+    }
     if (cnpj !== cnpjAtual && cnpjAtual) {
       await hubKv.del(matrizCnpjKey(cnpjAtual));
     }
@@ -1608,6 +1772,7 @@ app.put("/server/matriz/me", async (c) => {
           ? (matrizAtualizada as any).organizationalLevels.map((item: any) => String(item || '').trim()).filter(Boolean)
           : [],
         organizationalLevelRules: normalizeOrganizationalLevelRules((matrizAtualizada as any)?.organizationalLevelRules),
+        organizationalLevelPermissions: normalizeOrganizationalLevelPermissionsMap((matrizAtualizada as any)?.organizationalLevelPermissions),
         createdAt: matrizAtualizada?.createdAt ? String(matrizAtualizada.createdAt) : undefined,
       },
     });
@@ -1869,7 +2034,10 @@ app.get("/server/equipe/usuarios", async (c) => {
     if (!matrizSlug) return c.json({ usuarios: [] });
 
     const entries = await hubKv.getByPrefix("usuario:");
-    const usuarios = entries
+    const configs = await loadCloudPermissionConfigs();
+    const matrizObj = await getMatrizBySlug(matrizSlug).catch(() => null);
+    const matrizBySlug = new Map([[normalizeSlug(matrizSlug), matrizObj]]);
+    const filteredUsers = entries
       .map((entry: any) => {
         try {
           return typeof entry === "string" ? JSON.parse(entry) : entry;
@@ -1878,16 +2046,19 @@ app.get("/server/equipe/usuarios", async (c) => {
         }
       })
       .filter((user: any) => String(user?.matrizSlug || "").trim() === matrizSlug)
-      .sort((a: any, b: any) => String(a?.nome || "").localeCompare(String(b?.nome || "")))
-      .map((user: any) => ({
+      .sort((a: any, b: any) => String(a?.nome || "").localeCompare(String(b?.nome || "")));
+
+    const usuarios = await Promise.all(
+      filteredUsers.map(async (user: any) => ({
         nome: String(user?.nome || ""),
         email: String(user?.email || ""),
         celular: user?.celular ? String(user.celular) : (user?.telefone ? String(user.telefone) : undefined),
         role: String(user?.role || ""),
         unidadeSlug: user?.unidadeSlug ? String(user.unidadeSlug) : undefined,
         organizationalLevel: user?.organizationalLevel ? String(user.organizationalLevel) : undefined,
-        permissions: normalizePermissions(user?.permissions),
-      }));
+        permissions: await resolveEffectiveUserPermissions(user, { ...configs, matrizBySlug }),
+      })),
+    );
 
     return c.json({ usuarios });
   } catch (err) {
@@ -1928,13 +2099,35 @@ app.put("/server/equipe/usuarios/:email/permissoes/estoque", async (c) => {
 
     const body = await c.req.json();
     const manageStock = Boolean(body?.manageStock);
+    const existingPerms = normalizePermissions(usuario?.permissions);
+    const nextRights = {
+      ...existingPerms.rights,
+      estoque: {
+        read: Boolean(existingPerms.rights?.estoque?.read || manageStock),
+        write: manageStock,
+        delete: Boolean(existingPerms.rights?.estoque?.delete && manageStock),
+      },
+    };
     const atualizado = {
       ...usuario,
-      permissions: { ...normalizePermissions(usuario?.permissions), manageStock },
+      permissions: {
+        ...existingPerms,
+        manageStock,
+        rights: nextRights,
+        isCustomOverride: true,
+        updatedAt: new Date().toISOString(),
+      },
       updatedAt: new Date().toISOString(),
     };
 
     await hubKv.set(emailKey(email), atualizado);
+    const existingOverrides = normalizeOrganizationalLevelPermissionsMap(
+      await hubKv.get(KV_USER_PERMISSIONS_KEY).catch(() => null),
+    );
+    await hubKv.set(KV_USER_PERMISSIONS_KEY, {
+      ...existingOverrides,
+      [email]: nextRights,
+    });
     const store = await getTenantKvForActor(actor);
     await writeAudit({ type: "usuario_permissao_estoque_atualizada", actor, email, manageStock }, store);
 
@@ -1979,7 +2172,7 @@ app.put("/server/equipe/usuarios/:email/permissoes", async (c) => {
       ? String(body?.celular ?? body?.telefone ?? "").trim()
       : undefined;
     const rights = normalizeRights(body?.rights);
-    const manageStock = Boolean(body?.manageStock || rights?.estoque?.write);
+    const manageStock = Boolean(body?.manageStock || rights?.estoque?.write || rights?.estoque?.delete);
     const canSendSameDayBox = body?.canSendSameDayBox !== undefined ? Boolean(body?.canSendSameDayBox) : undefined;
 
     const atualizado = {
@@ -1991,11 +2184,20 @@ app.put("/server/equipe/usuarios/:email/permissoes", async (c) => {
         manageStock,
         ...(canSendSameDayBox !== undefined ? { canSendSameDayBox } : {}),
         rights,
+        isCustomOverride: true,
+        updatedAt: new Date().toISOString(),
       },
       updatedAt: new Date().toISOString(),
     };
 
     await hubKv.set(emailKey(email), atualizado);
+    const existingOverrides = normalizeOrganizationalLevelPermissionsMap(
+      await hubKv.get(KV_USER_PERMISSIONS_KEY).catch(() => null),
+    );
+    await hubKv.set(KV_USER_PERMISSIONS_KEY, {
+      ...existingOverrides,
+      [email]: rights,
+    });
 
     const actorUser = await getActorUser(actor);
     const codigo = String(usuario?.matrizCodigo || actorUser?.matrizCodigo || "").trim();
@@ -4956,7 +5158,7 @@ app.post("/server/unidades/:slug/usuarios", async (c) => {
     if (usuarioExistente) return c.json({ error: "Já existe um usuário com este e-mail." }, 409);
 
     const createdAt = new Date().toISOString();
-    const permissions = buildPermissionsFromOrganizationalLevel(organizationalLevel);
+    const permissions = await buildPermissionsFromOrganizationalLevel(organizationalLevel, matrizConfig);
     const usuario = {
       nome,
       email,
@@ -6126,6 +6328,7 @@ const persistirLoteEstoqueSeguro = async (
   prefix: string,
   produtos: Record<string, unknown>[],
   replace: boolean,
+  preservarSaldoServidor = false,
 ) => {
   // Deduplica por id (mantendo a última ocorrência válida) para evitar erro de upsert duplicado
   const mapaUnicos = new Map<string, Record<string, unknown>>();
@@ -6146,7 +6349,30 @@ const persistirLoteEstoqueSeguro = async (
   for (let i = 0; i < deduplicados.length; i += chunkSize) {
     const chunk = deduplicados.slice(i, i + chunkSize);
     const keys = chunk.map((p: any) => `${prefix}${p.id}`);
-    await store.mset(keys, chunk);
+    if (preservarSaldoServidor) {
+      await withLockedStockKeys(keys, async () => {
+        const atuaisRaw = await Promise.all(keys.map((k) => store.get(k)));
+        const chunkPreservado = chunk.map((p: any, idx: number) => {
+          const rawAtual = atuaisRaw[idx];
+          const atual = typeof rawAtual === "string"
+            ? (() => { try { return JSON.parse(rawAtual); } catch { return null; } })()
+            : rawAtual;
+          if (atual && typeof atual === "object" && Number.isFinite(Number(atual.qtdDisponivel))) {
+            return {
+              ...p,
+              qtdDisponivel: Number(atual.qtdDisponivel),
+              qtdReservada: Number.isFinite(Number(atual.qtdReservada))
+                ? Number(atual.qtdReservada)
+                : Number(p.qtdReservada ?? 0) || 0,
+            };
+          }
+          return p;
+        });
+        await store.mset(keys, chunkPreservado);
+      });
+    } else {
+      await store.mset(keys, chunk);
+    }
   }
 
   // 2. Se replace=true, remove APENAS as chaves obsoletas que não fazem mais parte da lista
@@ -6180,6 +6406,7 @@ app.post("/server/produtos/lote", async (c) => {
       "produto:",
       filtrados,
       Boolean((body as any)?.replace),
+      Boolean((body as any)?.preservarSaldoServidor),
     );
     await writeStockAuditFromMeta({
       store,
@@ -6485,6 +6712,9 @@ const executarMovimentacaoAtomicaComReafirmacao = async (args: {
               ...it,
               quantidadeAnterior: match.saldoAnterior,
               quantidadeAtual: match.saldoAtual,
+              saldoConfirmado: match.saldoConfirmado,
+              quantidadeEstoque: Number(Math.abs(match.saldoAtual - match.saldoAnterior).toFixed(4)),
+              verificadoServidor: true,
             };
           })
         : resultados.map((res) => ({
@@ -6498,8 +6728,11 @@ const executarMovimentacaoAtomicaComReafirmacao = async (args: {
             quantidade: Number(
               normalizados.find((n) => n.id === res.id)?.quantidade ?? Math.abs(res.saldoAtual - res.saldoAnterior),
             ),
+            quantidadeEstoque: Number(Math.abs(res.saldoAtual - res.saldoAnterior).toFixed(4)),
             quantidadeAnterior: res.saldoAnterior,
             quantidadeAtual: res.saldoAtual,
+            saldoConfirmado: res.saldoConfirmado,
+            verificadoServidor: true,
           }));
 
       await writeStockAuditFromMeta({
@@ -6507,6 +6740,7 @@ const executarMovimentacaoAtomicaComReafirmacao = async (args: {
         actor,
         auditMeta: {
           ...auditMeta,
+          verificadoServidor: true,
           ...(resultados[0]
             ? {
                 produtoId: auditMeta.produtoId || resultados[0].id,
@@ -6566,7 +6800,24 @@ app.delete("/server/produtos", async (c) => {
   if (!(await canManageStock(actor))) return deny(c, "stock_manage_not_allowed");
   try {
     const store = await getTenantKvForActor(actor);
+    const produtosAnteriores = await store.getByPrefix("produto:").catch(() => []);
+    const itensExcluidosAudit = (Array.isArray(produtosAnteriores) ? produtosAnteriores : [])
+      .map((entry: any) => {
+        try { return typeof entry === "string" ? JSON.parse(entry) : entry; }
+        catch { return null; }
+      })
+      .filter(Boolean)
+      .map((prod: any) => toStockAuditItem(prod));
     const count = await store.delByPrefix("produto:");
+    if (itensExcluidosAudit.length > 0) {
+      await writeAudit({
+        type: "estoque_produto_excluido",
+        scope: "matriz",
+        produtoId: String(itensExcluidosAudit[0]?.id || ""),
+        itens: itensExcluidosAudit,
+        actor,
+      }, store);
+    }
     console.log(`[produtos] Deletados ${count} produtos`);
     return c.json({ ok: true, count });
   } catch (err) {
@@ -6677,6 +6928,7 @@ app.post("/server/estoque-unidade/:slug/lote", async (c) => {
       unidadeStockPrefix(unidade),
       filtrados,
       Boolean((body as any)?.replace),
+      Boolean((body as any)?.preservarSaldoServidor),
     );
     await writeStockAuditFromMeta({
       store,

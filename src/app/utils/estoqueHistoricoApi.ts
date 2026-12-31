@@ -6,11 +6,17 @@ export type EstoqueHistoricoItem = {
   nome?: string;
   classificacao?: string;
   quantidade?: number;
+  quantidadeEstoque?: number;
   unidade?: string;
   lote?: string;
   validade?: string;
   quantidadeAnterior?: number;
   quantidadeAtual?: number;
+  saldoConfirmado?: number;
+  verificadoServidor?: boolean;
+  idAnterior?: string;
+  codigoAnterior?: string;
+  loteAnterior?: string;
 };
 
 export type EstoqueHistoricoEvento = {
@@ -28,6 +34,7 @@ export type EstoqueHistoricoEvento = {
   quantidade?: number;
   quantidadeAnterior?: number;
   quantidadeAtual?: number;
+  verificadoServidor?: boolean;
   justificativa?: string;
   itens?: EstoqueHistoricoItem[];
   actor?: {
@@ -78,11 +85,17 @@ export const normalizarItensHistorico = (itensRaw: any): EstoqueHistoricoItem[] 
           nome: it.nome ? String(it.nome) : (it.produto || it.descricao || it.name ? String(it.produto || it.descricao || it.name) : undefined),
           classificacao: it.classificacao ? String(it.classificacao) : undefined,
           quantidade: typeof it.quantidade === 'number' ? it.quantidade : (Number(it.quantidade) || (Number(it.qtdDisponivel) || undefined)),
+          quantidadeEstoque: typeof it.quantidadeEstoque === 'number' ? it.quantidadeEstoque : (Number(it.quantidadeEstoque) || undefined),
           unidade: it.unidade ? String(it.unidade) : undefined,
           lote: it.lote ? String(it.lote) : undefined,
           validade: it.validade ? String(it.validade) : undefined,
           quantidadeAnterior: typeof it.quantidadeAnterior === 'number' ? it.quantidadeAnterior : (Number(it.quantidadeAnterior) || undefined),
           quantidadeAtual: typeof it.quantidadeAtual === 'number' ? it.quantidadeAtual : (Number(it.quantidadeAtual) || undefined),
+          saldoConfirmado: typeof it.saldoConfirmado === 'number' ? it.saldoConfirmado : (Number(it.saldoConfirmado) || undefined),
+          verificadoServidor: Boolean(it.verificadoServidor),
+          idAnterior: it.idAnterior ? String(it.idAnterior) : undefined,
+          codigoAnterior: it.codigoAnterior ? String(it.codigoAnterior) : undefined,
+          loteAnterior: it.loteAnterior ? String(it.loteAnterior) : undefined,
         }];
       }
       return [{ nome: String(it) }];

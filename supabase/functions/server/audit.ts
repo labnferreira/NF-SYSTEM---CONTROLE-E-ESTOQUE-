@@ -7,11 +7,17 @@ export type StockAuditItem = {
   nome?: string;
   classificacao?: string;
   quantidade?: number;
+  quantidadeEstoque?: number;
   unidade?: string;
   lote?: string;
   validade?: string;
   quantidadeAnterior?: number;
   quantidadeAtual?: number;
+  saldoConfirmado?: number;
+  verificadoServidor?: boolean;
+  idAnterior?: string;
+  codigoAnterior?: string;
+  loteAnterior?: string;
 };
 
 export type AuditEvent =
@@ -47,6 +53,7 @@ export type AuditEvent =
       totalProdutos: number;
       totalItensConsolidado?: number;
       fornecedor?: string;
+      verificadoServidor?: boolean;
       itens: StockAuditItem[];
       actor?: Principal | null;
     }
@@ -59,6 +66,7 @@ export type AuditEvent =
       quantidade: number;
       quantidadeAnterior: number;
       quantidadeAtual: number;
+      verificadoServidor?: boolean;
       justificativa?: string;
       itens: StockAuditItem[];
       actor?: Principal | null;

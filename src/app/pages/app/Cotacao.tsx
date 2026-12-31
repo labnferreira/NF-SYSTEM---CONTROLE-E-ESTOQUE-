@@ -343,12 +343,12 @@ export default function Cotacao() {
       });
 
       if (produtosModificados.length > 0) {
-        // Envia APENAS os produtos modificados para o servidor (evita sobrescrever saldos concorrentes)
+        // Envia APENAS os produtos modificados preservando saldo atual no servidor (evita sobrescrever movimentações concorrentes)
         await fetchSupabaseJson(
           '/produtos/lote',
           {
             method: 'POST',
-            body: JSON.stringify({ produtos: produtosModificados }),
+            body: JSON.stringify({ produtos: produtosModificados, replace: false, preservarSaldoServidor: true }),
           },
           { retries: 2, timeoutMs: 20_000 },
         );
@@ -449,7 +449,7 @@ export default function Cotacao() {
           '/produtos/lote',
           {
             method: 'POST',
-            body: JSON.stringify({ produtos: produtosModificados }),
+            body: JSON.stringify({ produtos: produtosModificados, replace: false, preservarSaldoServidor: true }),
           },
           { retries: 2, timeoutMs: 20_000 },
         );

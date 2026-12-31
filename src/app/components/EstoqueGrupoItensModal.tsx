@@ -499,15 +499,14 @@ export default function EstoqueGrupoItensModal({
       const prodIndex = localizarIndiceProduto(novaLista, itemSelecionado);
       const unidFinal = (movUnidade || itemSelecionado.unidade || grupo?.unidade || 'UN').trim().toUpperCase();
       const apresFinal = Number(movQtdPorApresentacao) > 0 ? Number(movQtdPorApresentacao) : 1;
-      let produtoPersistido: any;
+      let produtoIdAlvo = '';
+      let produtoPatch: Record<string, unknown>;
+      const saldoAnteriorEstimado = prodIndex >= 0 ? Number(novaLista[prodIndex]?.qtdDisponivel) || 0 : 0;
 
       if (prodIndex >= 0) {
         const prod = novaLista[prodIndex];
-        const saldoAnterior = Number(prod.qtdDisponivel) || 0;
-        const novaQtd = Number((saldoAnterior + qtdEntrada).toFixed(4));
-        produtoPersistido = {
-          ...prod,
-          qtdDisponivel: novaQtd,
+        produtoIdAlvo = prod.id;
+        produtoPatch = {
           unidade: unidFinal,
           qtdPorApresentacao: apresFinal,
           lote: movLote.trim() || prod.lote,
@@ -525,11 +524,11 @@ export default function EstoqueGrupoItensModal({
               }
             : {}),
         };
-        novaLista[prodIndex] = produtoPersistido;
       } else {
-        // Se era item apenas do catálogo, cria produto no estoque físico
-        produtoPersistido = {
-          id: `prod_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        // Se era item apenas do catálogo, cria produto no estoque físico de forma atômica no servidor
+        produtoIdAlvo = `prod_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        produtoPatch = {
+          id: produtoIdAlvo,
           codigo: itemSelecionado.codigo || `COD-${Date.now()}`,
           nome: itemSelecionado.nome,
           categoria: itemSelecionado.classificacao || grupo?.classificacao || 'Geral',
@@ -537,38 +536,45 @@ export default function EstoqueGrupoItensModal({
           grupoId: grupo?.id,
           lote: movLote.trim() || 'LOTE-INICIAL',
           localizacao: movLocalizacao.trim(),
-          qtdDisponivel: qtdEntrada,
           qtdReservada: 0,
           validade: movValidade.trim(),
           fornecedor: itemSelecionado.fornecedor || '',
           unidade: unidFinal,
           qtdPorApresentacao: apresFinal,
         };
-        novaLista.push(produtoPersistido);
       }
 
-      // Persiste apenas o produto alterado no servidor (evita sobrescrever outros produtos e timeouts)
-      await fetchSupabaseJson(
-        '/produtos/lote',
+      // Movimentação atômica no servidor (bloqueio exclusivo + reafirmação real do saldo)
+      const { data } = await fetchSupabaseJson<any>(
+        '/produtos/movimentar',
         {
           method: 'POST',
           body: JSON.stringify({
-            produtos: [produtoPersistido],
+            operacao: 'entrada',
+            movimentos: [
+              {
+                id: produtoIdAlvo,
+                quantidade: qtdEntrada,
+                produtoPatch,
+              },
+            ],
             audit: {
               type: 'entrada',
               movimento: 'entrada',
-              produtoId: produtoPersistido.id,
+              produtoId: produtoIdAlvo,
               quantidade: qtdEntrada,
+              quantidadeAnterior: saldoAnteriorEstimado,
+              quantidadeAtual: Number((saldoAnteriorEstimado + qtdEntrada).toFixed(4)),
               justificativa: movObservacao || 'Entrada registrada via gerenciamento do grupo',
               itens: [
                 {
-                  id: produtoPersistido.id,
-                  nome: produtoPersistido.nome,
-                  codigo: produtoPersistido.codigo,
+                  id: produtoIdAlvo,
+                  nome: String(produtoPatch.nome || itemSelecionado.nome || ''),
+                  codigo: String(produtoPatch.codigo || itemSelecionado.codigo || ''),
                   quantidade: qtdEntrada,
                   unidade: unidFinal,
-                  lote: produtoPersistido.lote,
-                  validade: produtoPersistido.validade,
+                  lote: String(produtoPatch.lote || ''),
+                  validade: String(produtoPatch.validade || ''),
                   qtdPorApresentacao: apresFinal,
                 },
               ],
@@ -577,6 +583,31 @@ export default function EstoqueGrupoItensModal({
         },
         { retries: 2, timeoutMs: 20_000 },
       );
+
+      const resItem = Array.isArray(data?.resultados) ? data.resultados[0] : null;
+      if (!data?.ok || !resItem) {
+        throw new Error(data?.error || 'O servidor não confirmou a entrada no estoque.');
+      }
+      const saldoAtual = Number(resItem.saldoAtual ?? 0);
+      const saldoConfirmado = Number(resItem.saldoConfirmado ?? resItem.saldoAtual ?? 0);
+      if (resItem.verificado === false || !Number.isFinite(saldoConfirmado) || Math.abs(saldoConfirmado - saldoAtual) > 0.0001) {
+        throw new Error('Divergência detectada ao reafirmar a entrada no servidor.');
+      }
+
+      const produtoConfirmado = (resItem.produto && typeof resItem.produto === 'object'
+        ? { ...resItem.produto, qtdDisponivel: saldoConfirmado }
+        : {
+            ...(prodIndex >= 0 ? novaLista[prodIndex] : {}),
+            ...produtoPatch,
+            id: produtoIdAlvo,
+            qtdDisponivel: saldoConfirmado,
+          }) as ProdutoGrupoItem;
+
+      if (prodIndex >= 0) {
+        novaLista[prodIndex] = produtoConfirmado;
+      } else {
+        novaLista.push(produtoConfirmado);
+      }
 
       salvarProdutosLocalStorageSeguro(novaLista);
       setProdutosLocais(novaLista);
@@ -635,37 +666,39 @@ export default function EstoqueGrupoItensModal({
         throw new Error(`Quantidade indisponível. Saldo atual: ${saldoAnterior} ${prod.unidade || itemSelecionado.unidade}.`);
       }
 
-      const novaQtd = Number(Math.max(0, saldoAnterior - qtdSaida).toFixed(4));
-      const produtoAtualizado = {
-        ...prod,
-        qtdDisponivel: novaQtd,
-      };
-      novaLista[prodIndex] = produtoAtualizado;
+      const novaQtdEstimada = Number(Math.max(0, saldoAnterior - qtdSaida).toFixed(4));
 
-      await fetchSupabaseJson(
-        '/produtos/lote',
+      const { data } = await fetchSupabaseJson<any>(
+        '/produtos/movimentar',
         {
           method: 'POST',
           body: JSON.stringify({
-            produtos: [produtoAtualizado],
+            operacao: 'saida',
+            movimentos: [
+              {
+                id: prod.id,
+                quantidade: qtdSaida,
+              },
+            ],
             audit: {
               type: 'movimentacao',
               movimento: 'saida',
-              produtoId: produtoAtualizado.id,
+              produtoId: prod.id,
               quantidade: qtdSaida,
               quantidadeAnterior: saldoAnterior,
-              quantidadeAtual: novaQtd,
+              quantidadeAtual: novaQtdEstimada,
               justificativa: `${movMotivo}: ${movObservacao || 'Saída via grupo'}`,
               itens: [
                 {
-                  id: produtoAtualizado.id,
-                  nome: produtoAtualizado.nome,
-                  codigo: produtoAtualizado.codigo,
-                  lote: produtoAtualizado.lote,
-                  validade: produtoAtualizado.validade,
+                  id: prod.id,
+                  nome: prod.nome,
+                  codigo: prod.codigo,
+                  lote: prod.lote,
+                  validade: prod.validade,
+                  unidade: prod.unidade || itemSelecionado.unidade,
                   quantidade: qtdSaida,
                   quantidadeAnterior: saldoAnterior,
-                  quantidadeAtual: novaQtd,
+                  quantidadeAtual: novaQtdEstimada,
                 },
               ],
             },
@@ -673,6 +706,21 @@ export default function EstoqueGrupoItensModal({
         },
         { retries: 2, timeoutMs: 20_000 },
       );
+
+      const resItem = Array.isArray(data?.resultados) ? data.resultados[0] : null;
+      if (!data?.ok || !resItem) {
+        throw new Error(data?.error || 'O servidor não confirmou a saída no estoque.');
+      }
+      const saldoAtual = Number(resItem.saldoAtual ?? 0);
+      const saldoConfirmado = Number(resItem.saldoConfirmado ?? resItem.saldoAtual ?? 0);
+      if (resItem.verificado === false || !Number.isFinite(saldoConfirmado) || Math.abs(saldoConfirmado - saldoAtual) > 0.0001) {
+        throw new Error('Divergência detectada ao reafirmar a saída no servidor.');
+      }
+
+      const produtoAtualizado = (resItem.produto && typeof resItem.produto === 'object'
+        ? { ...resItem.produto, qtdDisponivel: saldoConfirmado }
+        : { ...prod, qtdDisponivel: saldoConfirmado }) as ProdutoGrupoItem;
+      novaLista[prodIndex] = produtoAtualizado;
 
       salvarProdutosLocalStorageSeguro(novaLista);
       setProdutosLocais(novaLista);
@@ -752,7 +800,7 @@ export default function EstoqueGrupoItensModal({
           '/produtos/lote',
           {
             method: 'POST',
-            body: JSON.stringify({ produtos: [produtoEditado] }),
+            body: JSON.stringify({ produtos: [produtoEditado], preservarSaldoServidor: true }),
           },
           { retries: 2, timeoutMs: 20_000 },
         );

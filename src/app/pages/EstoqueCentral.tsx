@@ -945,18 +945,22 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       }
       const movimentosCentral = Array.from(movimentosCentralMap.values());
 
-      const itensAudit = itensParaProcessar.map((it) => ({
-        id: it.produto.id,
-        codigo: it.produto.codigo,
-        nome: it.produto.nome,
-        classificacao: it.produto.classificacao,
-        quantidade: it.quantidade,
-        quantidadeAnterior: it.maxDisponivel,
-        quantidadeAtual: it.novoSaldoCalculado,
-        unidade: it.unidadeExibida,
-        lote: it.produto.lote,
-        validade: it.produto.validade,
-      }));
+      const itensAudit = itensParaProcessar.map((it) => {
+        const qtdBaixaEstoque = it.isModoDisponivel ? it.quantidade : it.qtdEmbalagensPrincipal;
+        return {
+          id: it.produto.id,
+          codigo: it.produto.codigo,
+          nome: it.produto.nome,
+          classificacao: it.produto.classificacao,
+          quantidade: it.quantidade,
+          quantidadeEstoque: qtdBaixaEstoque,
+          quantidadeAnterior: it.maxDisponivel,
+          quantidadeAtual: it.novoSaldoCalculado,
+          unidade: it.unidadeExibida,
+          lote: it.produto.lote,
+          validade: it.produto.validade,
+        };
+      });
 
       const justificativaFormatada = [
         `Motivo: ${motivoRotulo}`,
@@ -2237,74 +2241,44 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     try {
       let saldoConfirmado = saldoEsperado;
 
-      if (!isUnidade) {
-        const produtoPatch: Record<string, unknown> = diag.produtoAtual
-          ? {}
-          : {
-            id: produtoId,
-            codigo: String(item.codigo || `MANUAL_${normalizarChave(nomeItem).slice(0, 24)}`),
-            nome: nomeItem,
-            categoria: item.classificacao || 'Coleta e Laboratório',
-            classificacao: item.classificacao,
-            lote: String(item.lote || ''),
-            localizacao: '',
-            qtdReservada: 0,
-            validade: validadeNorm,
-            fornecedor: evento.fornecedor || '',
-            unidade: unidadeLabel,
-          };
+      const produtoPatch: Record<string, unknown> = diag.produtoAtual
+        ? {}
+        : {
+          id: produtoId,
+          codigo: String(item.codigo || `MANUAL_${normalizarChave(nomeItem).slice(0, 24)}`),
+          nome: nomeItem,
+          categoria: item.classificacao || 'Coleta e Laboratório',
+          classificacao: item.classificacao,
+          lote: String(item.lote || ''),
+          localizacao: '',
+          qtdReservada: 0,
+          validade: validadeNorm,
+          fornecedor: evento.fornecedor || '',
+          unidade: unidadeLabel,
+        };
 
-        const { data } = await fetchSupabaseJson<any>(
-          '/produtos/movimentar',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              operacao,
-              movimentos: [
-                {
-                  id: produtoId,
-                  quantidade: qtdNum,
-                  produtoPatch,
-                },
-              ],
-              audit: auditPayload,
-            }),
-          },
-          { retries: 1, timeoutMs: 20_000 },
-        );
+      const { data } = await fetchSupabaseJson<any>(
+        produtosMovimentarPath,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            operacao,
+            movimentos: [
+              {
+                id: produtoId,
+                quantidade: qtdNum,
+                produtoPatch,
+              },
+            ],
+            audit: auditPayload,
+          }),
+        },
+        { retries: 1, timeoutMs: 20_000 },
+      );
 
-        const resItem = Array.isArray(data?.resultados) ? data.resultados[0] : null;
-        if (resItem && Number.isFinite(Number(resItem.saldoAtual))) {
-          saldoConfirmado = Number(resItem.saldoAtual);
-        }
-      } else {
-        const existeIdx = produtos.findIndex((p) => p.id === produtoId);
-        let novaLista: Produto[];
-        if (existeIdx >= 0) {
-          novaLista = produtos.map((p, idx) =>
-            idx === existeIdx ? { ...p, qtdDisponivel: saldoEsperado } : p,
-          );
-        } else {
-          novaLista = [
-            ...produtos,
-            {
-              id: produtoId,
-              codigo: String(item.codigo || `MANUAL_${normalizarChave(nomeItem).slice(0, 24)}`),
-              nome: nomeItem,
-              categoria: item.classificacao || 'Coleta e Laboratório',
-              classificacao: item.classificacao,
-              lote: String(item.lote || ''),
-              localizacao: '',
-              qtdDisponivel: saldoEsperado,
-              qtdReservada: 0,
-              validade: validadeNorm,
-              fornecedor: evento.fornecedor || '',
-              unidade: unidadeLabel,
-            },
-          ];
-        }
-        await salvarLote(novaLista, auditPayload);
-        setProdutos(novaLista);
+      const resItem = Array.isArray(data?.resultados) ? data.resultados[0] : null;
+      if (resItem && Number.isFinite(Number(resItem.saldoConfirmado ?? resItem.saldoAtual))) {
+        saldoConfirmado = Number(resItem.saldoConfirmado ?? resItem.saldoAtual);
       }
 
       setAjusteManualItemKey(null);
@@ -2931,7 +2905,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     if (!antigoTrim || !novoTrim || antigoTrim === novoTrim) return;
 
     const antigoLower = antigoTrim.toLowerCase();
-    let produtosAfetados = 0;
+    const produtosAfetadosLista: Produto[] = [];
 
     // 1. Atualizar todos os produtos do estado local
     const produtosAtualizados = produtos.map((p) => {
@@ -2941,8 +2915,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       const bateuNfe = classifNfe === antigoLower;
 
       if (bateuProd || bateuNfe) {
-        produtosAfetados++;
-        return {
+        const atualizado = {
           ...p,
           classificacao: bateuProd ? novoTrim : p.classificacao,
           ...(p.nfeDetails
@@ -2954,20 +2927,36 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             }
             : {}),
         };
+        produtosAfetadosLista.push(atualizado);
+        return atualizado;
       }
       return p;
     });
 
+    const produtosAfetados = produtosAfetadosLista.length;
     setProdutos(produtosAtualizados);
+    salvarProdutosCacheLocal(storageKey, produtosAtualizados);
 
-    // 2. Se houver produtos afetados, persistir no backend e no storage local
+    // 2. Persistir APENAS os produtos modificados preservando o saldo atual do servidor
     if (produtosAfetados > 0) {
       try {
-        await salvarLote(produtosAtualizados, {
-          type: 'movimentacao',
-          movimento: 'ajuste',
-          justificativa: `Classificação renomeada de "${antigoTrim}" para "${novoTrim}" (${produtosAfetados} produto(s) atualizados)`,
-        });
+        await fetchSupabaseJson(
+          produtosLotePath,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              produtos: produtosAfetadosLista,
+              replace: false,
+              preservarSaldoServidor: true,
+              audit: {
+                type: 'movimentacao',
+                movimento: 'ajuste',
+                justificativa: `Classificação renomeada de "${antigoTrim}" para "${novoTrim}" (${produtosAfetados} produto(s) atualizados)`,
+              },
+            }),
+          },
+          { retries: 2, timeoutMs: 25_000 },
+        );
       } catch (err) {
         console.warn('[EstoqueCentral] Erro ao persistir lote de produtos com classificação renomeada:', err);
       }
@@ -3039,7 +3028,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
     const destinoId = String(grupoDestinoId || '').trim();
     if (!origemId || !destinoId || origemId === destinoId) return;
 
-    let produtosAfetados = 0;
+    const produtosAfetadosLista: Produto[] = [];
 
     // 1. Atualizar todos os produtos do estado local que estavam no grupo de origem
     const produtosAtualizados = produtos.map((p) => {
@@ -3049,8 +3038,7 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
       const bateuNfe = nfeGrupoId === origemId;
 
       if (bateuProd || bateuNfe) {
-        produtosAfetados++;
-        return {
+        const atualizado = {
           ...p,
           grupoId: bateuProd ? destinoId : p.grupoId,
           ...(p.nfeDetails
@@ -3062,20 +3050,36 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
             }
             : {}),
         };
+        produtosAfetadosLista.push(atualizado);
+        return atualizado;
       }
       return p;
     });
 
+    const produtosAfetados = produtosAfetadosLista.length;
     setProdutos(produtosAtualizados);
+    salvarProdutosCacheLocal(storageKey, produtosAtualizados);
 
-    // 2. Persistir no backend via salvarLote se houver produtos afetados
+    // 2. Persistir APENAS os produtos modificados preservando o saldo atual do servidor
     if (produtosAfetados > 0) {
       try {
-        await salvarLote(produtosAtualizados, {
-          type: 'movimentacao',
-          movimento: 'ajuste',
-          justificativa: `Grupo unificado (${produtosAfetados} produto(s) transferidos para o grupo destino)`,
-        });
+        await fetchSupabaseJson(
+          produtosLotePath,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              produtos: produtosAfetadosLista,
+              replace: false,
+              preservarSaldoServidor: true,
+              audit: {
+                type: 'movimentacao',
+                movimento: 'ajuste',
+                justificativa: `Grupo unificado (${produtosAfetados} produto(s) transferidos para o grupo destino)`,
+              },
+            }),
+          },
+          { retries: 2, timeoutMs: 25_000 },
+        );
       } catch (err) {
         console.warn('[EstoqueCentral] Erro ao persistir lote de produtos com grupo unificado:', err);
       }
@@ -8587,23 +8591,45 @@ export default function EstoqueCentral({ unidadeSlug, unidadeNome }: EstoqueCent
                       }
 
                       setProdutos(novaLista);
-                      await salvarLote(novaLista, {
-                        type: 'inventario',
-                        origem: 'edicao_lote',
+                      salvarProdutosCacheLocal(storageKey, novaLista);
+                      const auditEdicao = {
+                        type: 'inventario' as const,
+                        origem: 'edicao_lote' as const,
                         totalProdutos: 1,
                         itens: [
                           {
                             id: novoId,
+                            idAnterior: novoId !== oldId ? oldId : undefined,
                             codigo: novoCodigo || oldProduto.codigo,
+                            codigoAnterior: novoCodigo !== oldProduto.codigo ? oldProduto.codigo : undefined,
                             nome: String(produtoDetalheSelecionado.nome || produtoDetalheSelecionado.xProd || oldProduto.nome || ''),
                             classificacao: produtoDetalheSelecionado.classificacao || oldProduto.classificacao,
                             quantidade: oldProduto.qtdDisponivel,
                             unidade: String(produtoDetalheSelecionado.unidade || produtoDetalheSelecionado.uCom || oldProduto.unidade || ''),
                             lote: novoLote,
+                            loteAnterior: novoLote !== oldProduto.lote ? oldProduto.lote : undefined,
                             validade: novaValidade,
                           },
                         ],
-                      });
+                      };
+
+                      if (novoId === oldId) {
+                        await fetchSupabaseJson(
+                          produtosLotePath,
+                          {
+                            method: 'POST',
+                            body: JSON.stringify({
+                              produtos: [novaLista[oldIdx]],
+                              replace: false,
+                              preservarSaldoServidor: true,
+                              audit: auditEdicao,
+                            }),
+                          },
+                          { retries: 2, timeoutMs: 25_000 },
+                        );
+                      } else {
+                        await salvarLote(novaLista, auditEdicao);
+                      }
                       setProdutoDetalheSelecionado(null);
                       setProdutoDetalheIndex(null);
                       setProdutoDetalheEstoqueId(null);

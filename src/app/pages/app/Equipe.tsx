@@ -23,6 +23,7 @@ import {
   getUserPermissionsOverride,
   normalizeFullPermissionsMap,
   saveUserPermissionsOverride,
+  syncPermissionsConfigFromCloud,
   type OrganizationalLevelRulesMap,
   normalizeOrganizationalLevelRules,
   getOrganizationalLevelRulesMap,
@@ -363,6 +364,7 @@ export default function Equipe() {
   };
 
   useEffect(() => {
+    void syncPermissionsConfigFromCloud().catch(() => false);
     carregarUnidades();
     carregarUsuarios();
     (async () => {
@@ -461,7 +463,7 @@ export default function Equipe() {
         organizationalLevel: configNivel || undefined,
         celular: celularTrim,
         rights: direitosNormalizados,
-        manageStock: Boolean(direitosNormalizados?.estoque?.write),
+        manageStock: Boolean(direitosNormalizados?.estoque?.write || direitosNormalizados?.estoque?.delete),
         canSendSameDayBox: configCanSendSameDayBox,
       });
       if (atualizado) {
@@ -536,11 +538,11 @@ export default function Equipe() {
       });
       const direitosIniciais = montarDireitosAutomaticosPorNivel(manualForm.nivel);
       saveUserPermissionsOverride(emailNormalizado, direitosIniciais);
-      void atualizarPermissoesUsuario(emailNormalizado, {
+      await atualizarPermissoesUsuario(emailNormalizado, {
         organizationalLevel: manualForm.nivel,
         ...(celularLimpo ? { celular: celularLimpo } : {}),
         rights: direitosIniciais,
-        manageStock: Boolean(direitosIniciais?.estoque?.write),
+        manageStock: Boolean(direitosIniciais?.estoque?.write || direitosIniciais?.estoque?.delete),
       }).catch(() => null);
       if (user?.login && user?.usuario) setManualCreated({ login: user.login, usuario: user.usuario });
       setManualFeedback('Usuário criado com sucesso.');
