@@ -60,8 +60,8 @@ O texto mistura DOIS padrões de etiquetas:
    - Contém siglas dos exames (ex: "GSA", "HEM", "COA", "GLI", "TSH", etc.) e data de nascimento após "NASC:" (formato DD/MM/AAAA).
 
 2. Padrão 2 — Apoio / Terceirizado (ex: "REC.R.1", "U113", "ALP.R.1", DB, Pardini, Alvaro, etc.):
-   - NÃO exibe "Uni:".
-   - Possui o número base de atendimento de 6 dígitos (às vezes com zero à esquerda, ex: "0158171" corresponde ao atendimento_id "158171", mesmo das etiquetas "15817124" e "15817137") e o código de barras da etiqueta de apoio.
+   - NÃO exibe "Uni:". ATENÇÃO: "U113", "REC.R.1", "ALP.R.1" são códigos de laboratório de apoio/rota — JAMAIS coloque "U113", "REC", "ALP" ou qualquer código com números no campo "unidade_sigla" (deixe "unidade_sigla": "" para herança).
+   - Possui o nome do paciente impresso na etiqueta, o número base de atendimento de 6 dígitos (às vezes com zero à esquerda, ex: "0158171" -> "158171") e o código de barras da etiqueta de apoio (geralmente 12 dígitos).
 
 REGRAS OBRIGATÓRIAS:
 1. Extraia TODAS as etiquetas de TODAS as páginas fornecidas ('--- PAG N ---'). NUNCA pule, resuma ou omita nenhuma página.
@@ -69,9 +69,9 @@ REGRAS OBRIGATÓRIAS:
 3. "data_referencia": identifique a data principal das etiquetas no formato "YYYY-MM-DD" (converta de DD/MM/AAAA se necessário). Se não houver data no lote, retorne "".
 4. "codigo_etiqueta": código de barras da etiqueta (apenas dígitos/alfanumérico limpo, sem espaços). Em etiquetas de apoio, se não houver código de 8/12 dígitos explícito, use o código impresso na etiqueta de apoio (ex: "0158171" ou o código do tubo/apoio).
 5. "atendimento_id": número base do atendimento com 6 dígitos (ex: se o código for "15817437", o atendimento_id é "158174"; se no apoio aparecer "0158171", remova o zero à esquerda -> "158171").
-6. "unidade_sigla": sigla de 2 a 4 letras em MAIÚSCULO extraída de "Uni: XXX" (ex: "BRE", "CON", "MTZ").
+6. "unidade_sigla": SOMENTE sigla alfabética de unidade real extraída de "Uni: XXX" (ex: "BRE", "CON", "DET", "CAC", "JTB", "VIS", "SNE", "PST", "PSJ", "MTZ"). NUNCA use códigos com números ou siglas de apoio como "U113", "REC", "ALP".
    - HERANÇA DE UNIDADE: se uma etiqueta de apoio não exibir "Uni:", herde a "unidade_sigla" de outra etiqueta do mesmo "atendimento_id" ou mesmo "paciente" neste lote. Se não for possível identificar neste lote, retorne "".
-7. "paciente": nome COMPLETO da pessoa em MAIÚSCULO (normalmente 2 ou mais palavras, ex: "MARIA JOSE DA SILVA"). NUNCA coloque siglas de material/tubo ou laboratório neste campo — JAMAIS retorne "SANTOT", "SANGUE TOTAL", "SORO", "URI", "URINA", "PLASMA", "FEZES", "SWAB", "EDTA", "CITRATO", "FLUORETO", "HEPARINA", "BIOANALISE", "APOIO", "TBAMAR", "TBACBO", "FRHEM", "BACTAL" como paciente. Se a etiqueta de apoio não trouxer o nome real do paciente, retorne "" para herança via atendimento_id.
+7. "paciente": OBRIGATÓRIO extrair o nome COMPLETO da pessoa em MAIÚSCULO impresso na etiqueta (tanto no Padrão 1 quanto no Padrão 2 de Apoio, ex: "MARIA JOSE DA SILVA"). NUNCA deixe vazio se houver nome na página e NUNCA coloque siglas de material/tubo ou apoio ("SANTOT", "SORO", "URI", "URINA", "PLASMA", "FEZES", "SWAB", "U113", "REC.R.1", "ALP.R.1", "BIOANALISE", "TBAMAR", "TBACBO", "FRHEM", "BACTAL").
 8. "data_nascimento": formato "DD/MM/AAAA" (ou "" se ausente).
 9. "material": cor do tubo ou material biológico (ex: "roxo", "amarelo/soro", "cinza", "azul", "urina", "apoio", etc.).
 10. "exames": array de strings com as siglas/nomes dos exames daquela etiqueta (ex: ["GSA", "HEM"]).
@@ -128,6 +128,46 @@ const normalizarTextoSimples = (valor?: unknown): string =>
     .replace(/[^a-zA-Z0-9]/g, "")
     .toLowerCase()
     .trim();
+
+const TERMOS_INVALIDOS_UNIDADE = new Set([
+  "U113",
+  "REC",
+  "RECR1",
+  "ALP",
+  "ALPR1",
+  "APOIO",
+  "DB",
+  "PARDINI",
+  "ALVARO",
+  "LAB",
+  "SORO",
+  "URI",
+  "URINA",
+  "SANTOT",
+  "PLASMA",
+  "FEZES",
+  "SWAB",
+  "EDTA",
+  "ROXO",
+  "CINZA",
+  "AZUL",
+  "AMARELO",
+  "SEMUNIDADE",
+]);
+
+export const sanitizarUnidadeSigla = (siglaRaw?: unknown): string => {
+  const limpa = String(siglaRaw || "")
+    .replace(/^uni\s*:\s*/i, "")
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .trim()
+    .toUpperCase();
+  if (!limpa) return "";
+  // Siglas reais de unidade não possuem dígitos (rejeita U113, REC1, R1, etc.) e têm 2-5 letras
+  if (/\d/.test(limpa)) return "";
+  if (limpa.length < 2 || limpa.length > 5) return "";
+  if (TERMOS_INVALIDOS_UNIDADE.has(limpa)) return "";
+  return limpa;
+};
 
 const TERMOS_INVALIDOS_PACIENTE = new Set([
   "SANTOT",
@@ -247,11 +287,7 @@ export const aplicarHerancaUnidadeEDeduplicacao = (
     const atendimentoId = normalizarAtendimentoId(rawAtendimento, codigo);
     const paciente = sanitizarNomePaciente(item?.paciente);
     const dataNasc = String(item?.data_nascimento || "").trim();
-    const unidadeSigla = String(item?.unidade_sigla || "")
-      .replace(/^uni\s*:\s*/i, "")
-      .replace(/[^a-zA-Z0-9]/g, "")
-      .trim()
-      .toUpperCase();
+    const unidadeSigla = sanitizarUnidadeSigla(item?.unidade_sigla);
     const material = String(item?.material || "").trim();
     const exames = Array.isArray(item?.exames)
       ? Array.from(
@@ -368,6 +404,44 @@ const MODELOS_EXTRACAO_PDF = [
   "gemini-2.0-flash",
 ];
 
+const extrairNomePacienteDeterministicoTexto = (texto: string): string => {
+  const linhas = String(texto || "")
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+
+  for (const linha of linhas) {
+    // Remove prefixos/sufixos comuns (datas, horas, idades, códigos numéricos, "Uni:", "NASC:")
+    const limpa = linha
+      .replace(/\b\d{2}\/\d{2}\/\d{2,4}\b/g, " ")
+      .replace(/\b\d{2}:\d{2}(\s*hrs?)?\b/gi, " ")
+      .replace(/\bNASC\s*:.*$/i, " ")
+      .replace(/\bUni\s*:\s*[A-Za-z0-9]+/gi, " ")
+      .replace(/\b(U\d{2,4}|REC\.R\.\d+|ALP\.R\.\d+)\b/gi, " ")
+      .replace(/\b\d{6,14}\b/g, " ")
+      .replace(/\b\d{1,3}[AMD]\b/gi, " ")
+      .replace(/[^A-Za-zÀ-Úà-ú\s'.-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toUpperCase();
+
+    if (!limpa || !limpa.includes(" ")) continue;
+    if (
+      /\b(BIOANALISE|UNIDADE|LABORATORIO|SORO|SANTOT|SANGUE TOTAL|URINA|PLASMA|FEZES|SWAB|ROXO|AZUL|CINZA|AMARELO|FRASCO|ESTERIL|TBAMAR|TBACBO|FRHEM|BACTAL|FRAGDI|FRAEST|TECTUM|BLPARA)\b/i.test(
+        limpa
+      )
+    ) {
+      continue;
+    }
+    const palavras = limpa.split(" ").filter((p) => p.length >= 2);
+    if (palavras.length >= 2) {
+      const candidato = sanitizarNomePaciente(limpa);
+      if (candidato) return candidato;
+    }
+  }
+  return "";
+};
+
 const extrairFallbackDeterministicoPagina = (
   pagina: number,
   texto: string
@@ -384,14 +458,7 @@ const extrairFallbackDeterministicoPagina = (
 
   const matchUni = limpo.match(/Uni\s*:\s*([A-Za-z0-9]{2,6})/i);
   const matchNasc = limpo.match(/NASC\s*:\s*(\d{2}\/\d{2}\/\d{4})/i);
-  const linhas = limpo.split("\n").map((l) => l.trim()).filter(Boolean);
-  const linhaPaciente =
-    linhas.find(
-      (l) =>
-        /^[A-ZÀ-Ú][A-ZÀ-Ú\s'.-]{4,}$/.test(l) &&
-        l.includes(" ") &&
-        !/BIOANALISE|UNIDADE|LABORATORIO|NASC|SORO|SANTOT|SANGUE TOTAL|URINA|PLASMA|FEZES|SWAB|ROXO|AZUL|CINZA|AMARELO|TBAMAR|TBACBO|FRHEM|BACTAL/i.test(l)
-    ) || "";
+  const linhaPaciente = extrairNomePacienteDeterministicoTexto(limpo);
 
   return {
     pagina,
@@ -399,7 +466,7 @@ const extrairFallbackDeterministicoPagina = (
     atendimento_id: normalizarAtendimentoId(match7?.[1] || "", codigo),
     paciente: linhaPaciente,
     data_nascimento: matchNasc?.[1] || "",
-    unidade_sigla: matchUni?.[1]?.toUpperCase() || "",
+    unidade_sigla: sanitizarUnidadeSigla(matchUni?.[1] || ""),
     material: "",
     exames: [],
     quantidade_tubos: 1,
@@ -545,6 +612,23 @@ export async function extrairEtiquetasLotePdfComIa(
     if (fallback) {
       etiquetasBrutasAcumuladas.push(fallback);
       paginasCobertasSet.add(pag.pagina);
+    }
+  }
+
+  // Completa nome do paciente via texto da página de origem para qualquer etiqueta que a IA retornou sem paciente
+  const textoPorPagina = new Map<number, string>();
+  for (const p of paginasValidas) {
+    textoPorPagina.set(p.pagina, p.texto);
+  }
+  for (const et of etiquetasBrutasAcumuladas) {
+    if (!sanitizarNomePaciente(et?.paciente) && et?.pagina) {
+      const txtPag = textoPorPagina.get(Math.floor(Number(et.pagina)));
+      if (txtPag) {
+        const nomeRecuperado = extrairNomePacienteDeterministicoTexto(txtPag);
+        if (nomeRecuperado) {
+          et.paciente = nomeRecuperado;
+        }
+      }
     }
   }
 

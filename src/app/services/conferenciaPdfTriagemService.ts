@@ -209,6 +209,45 @@ export function dividirPaginasEmLotes(
 // 2. Normalização, Herança de Unidade e Deduplicação Cross-Lote
 // =============================================================================
 
+const TERMOS_INVALIDOS_UNIDADE = new Set([
+  'U113',
+  'REC',
+  'RECR1',
+  'ALP',
+  'ALPR1',
+  'APOIO',
+  'DB',
+  'PARDINI',
+  'ALVARO',
+  'LAB',
+  'SORO',
+  'URI',
+  'URINA',
+  'SANTOT',
+  'PLASMA',
+  'FEZES',
+  'SWAB',
+  'EDTA',
+  'ROXO',
+  'CINZA',
+  'AZUL',
+  'AMARELO',
+  'SEMUNIDADE',
+]);
+
+export const sanitizarUnidadeSigla = (siglaRaw?: string): string => {
+  const limpa = String(siglaRaw || '')
+    .replace(/^uni\s*:\s*/i, '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .trim()
+    .toUpperCase();
+  if (!limpa) return '';
+  if (/\d/.test(limpa)) return '';
+  if (limpa.length < 2 || limpa.length > 5) return '';
+  if (TERMOS_INVALIDOS_UNIDADE.has(limpa)) return '';
+  return limpa;
+};
+
 const TERMOS_INVALIDOS_PACIENTE = new Set([
   'SANTOT',
   'SANGUE TOTAL',
@@ -314,11 +353,7 @@ export function consolidarEtiquetasExtraidas(
     const atendimentoId = normalizarAtendimentoId(item?.atendimento_id, codigo);
     const paciente = sanitizarNomePaciente(item?.paciente);
     const dataNasc = String(item?.data_nascimento || '').trim();
-    const unidadeSigla = String(item?.unidade_sigla || '')
-      .replace(/^uni\s*:\s*/i, '')
-      .replace(/[^a-zA-Z0-9]/g, '')
-      .trim()
-      .toUpperCase();
+    const unidadeSigla = sanitizarUnidadeSigla(item?.unidade_sigla);
     const material = String(item?.material || '').trim();
     const exames = Array.isArray(item?.exames)
       ? Array.from(

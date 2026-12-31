@@ -349,4 +349,34 @@ describe('conferenciaPdfTriagemService', () => {
     const terceirizada = consolidadas.find((e) => e.codigo_etiqueta === '145427401301');
     expect(terceirizada?.unidade_sigla).toBe('BRE');
   });
+
+  it('rejeita códigos de apoio como U113 no campo unidade_sigla e herda a unidade real do PDF', () => {
+    const consolidadas = consolidarEtiquetasExtraidas([
+      {
+        pagina: 1,
+        codigo_etiqueta: '15817901',
+        atendimento_id: '158179',
+        paciente: 'DIEGO NOBREGA FERREIRA',
+        data_nascimento: '09/11/1993',
+        unidade_sigla: 'MTZ',
+        material: 'amarelo/soro',
+        exames: ['TSH'],
+        quantidade_tubos: 1,
+      },
+      {
+        pagina: 2,
+        codigo_etiqueta: '145422611401',
+        atendimento_id: '158181',
+        paciente: 'MARIA DE LOURDES',
+        data_nascimento: '',
+        unidade_sigla: 'U113',
+        material: 'U113',
+        exames: ['BIOP'],
+        quantidade_tubos: 1,
+      },
+    ]);
+
+    const apoio = consolidadas.find((e) => e.codigo_etiqueta === '145422611401');
+    expect(apoio?.unidade_sigla).toBe('MTZ');
+  });
 });
