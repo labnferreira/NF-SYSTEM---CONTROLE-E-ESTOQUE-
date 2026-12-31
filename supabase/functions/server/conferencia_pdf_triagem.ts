@@ -71,7 +71,7 @@ REGRAS OBRIGATÓRIAS:
 5. "atendimento_id": número base do atendimento com 6 dígitos (ex: se o código for "15817437", o atendimento_id é "158174"; se no apoio aparecer "0158171", remova o zero à esquerda -> "158171").
 6. "unidade_sigla": sigla de 2 a 4 letras em MAIÚSCULO extraída de "Uni: XXX" (ex: "BRE", "CON", "MTZ").
    - HERANÇA DE UNIDADE: se uma etiqueta de apoio não exibir "Uni:", herde a "unidade_sigla" de outra etiqueta do mesmo "atendimento_id" ou mesmo "paciente" neste lote. Se não for possível identificar neste lote, retorne "".
-7. "paciente": nome completo do paciente em MAIÚSCULO, limpo de datas, siglas ou lixo de OCR.
+7. "paciente": nome COMPLETO da pessoa em MAIÚSCULO (normalmente 2 ou mais palavras, ex: "MARIA JOSE DA SILVA"). NUNCA coloque siglas de material/tubo ou laboratório neste campo — JAMAIS retorne "SANTOT", "SANGUE TOTAL", "SORO", "URI", "URINA", "PLASMA", "FEZES", "SWAB", "EDTA", "CITRATO", "FLUORETO", "HEPARINA", "BIOANALISE", "APOIO", "TBAMAR", "TBACBO", "FRHEM", "BACTAL" como paciente. Se a etiqueta de apoio não trouxer o nome real do paciente, retorne "" para herança via atendimento_id.
 8. "data_nascimento": formato "DD/MM/AAAA" (ou "" se ausente).
 9. "material": cor do tubo ou material biológico (ex: "roxo", "amarelo/soro", "cinza", "azul", "urina", "apoio", etc.).
 10. "exames": array de strings com as siglas/nomes dos exames daquela etiqueta (ex: ["GSA", "HEM"]).
@@ -129,6 +129,67 @@ const normalizarTextoSimples = (valor?: unknown): string =>
     .toLowerCase()
     .trim();
 
+const TERMOS_INVALIDOS_PACIENTE = new Set([
+  "SANTOT",
+  "SANGUE TOTAL",
+  "SANGUETOTAL",
+  "SORO",
+  "URI",
+  "URINA",
+  "PLASMA",
+  "FEZES",
+  "SWAB",
+  "LCR",
+  "SALIVA",
+  "EDTA",
+  "CITRATO",
+  "FLUORETO",
+  "HEPARINA",
+  "ROXO",
+  "CINZA",
+  "AZUL",
+  "AMARELO",
+  "VERDE",
+  "BRANCO",
+  "BIOANALISE",
+  "APOIO",
+  "TBAMAR",
+  "TBACBO",
+  "FRHEM",
+  "BACTAL",
+  "DB",
+  "PARDINI",
+  "ALVARO",
+  "HEMOGRAMA",
+]);
+
+export const sanitizarNomePaciente = (nomeRaw?: unknown): string => {
+  const limpo = String(nomeRaw || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+  if (!limpo) return "";
+  const semAcento = limpo
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+  if (TERMOS_INVALIDOS_PACIENTE.has(semAcento)) return "";
+  // Rejeita códigos puros ou siglas curtas de 1 palavra sem espaço (ex: "SANTOT", "URI", "SORO", "U113")
+  if (!semAcento.includes(" ") && (semAcento.length <= 7 || /\d/.test(semAcento))) {
+    return "";
+  }
+  return limpo;
+};
+
+const escolherMelhorNomePaciente = (atual: string | undefined, candidato: string): string => {
+  if (!candidato) return atual || "";
+  if (!atual) return candidato;
+  const palavrasAtual = atual.split(" ").filter(Boolean).length;
+  const palavrasCand = candidato.split(" ").filter(Boolean).length;
+  if (palavrasCand > palavrasAtual) return candidato;
+  if (palavrasCand === palavrasAtual && candidato.length > atual.length) return candidato;
+  return atual;
+};
 const normalizarPacienteChave = (nome?: unknown): string =>
   String(nome || "")
     .normalize("NFD")
@@ -184,10 +245,7 @@ export const aplicarHerancaUnidadeEDeduplicacao = (
     if (!codigo) continue;
 
     const atendimentoId = normalizarAtendimentoId(rawAtendimento, codigo);
-    const paciente = String(item?.paciente || "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .toUpperCase();
+    const paciente = sanitizarNomePaciente(item?.paciente);
     const dataNasc = String(item?.data_nascimento || "").trim();
     const unidadeSigla = String(item?.unidade_sigla || "")
       .replace(/^uni\s*:\s*/i, "")
@@ -236,8 +294,12 @@ export const aplicarHerancaUnidadeEDeduplicacao = (
     if (pacKey && et.unidade_sigla && !unidadePorPaciente.has(pacKey)) {
       unidadePorPaciente.set(pacKey, et.unidade_sigla);
     }
-    if (et.atendimento_id && et.paciente && !pacientePorAtendimento.has(et.atendimento_id)) {
-      pacientePorAtendimento.set(et.atendimento_id, et.paciente);
+    if (et.atendimento_id && et.paciente) {
+      const melhor = escolherMelhorNomePaciente(
+        pacientePorAtendimento.get(et.atendimento_id),
+        et.paciente
+      );
+      if (melhor) pacientePorAtendimento.set(et.atendimento_id, melhor);
     }
     if (et.atendimento_id && et.data_nascimento && !nascPorAtendimento.has(et.atendimento_id)) {
       nascPorAtendimento.set(et.atendimento_id, et.data_nascimento);
@@ -255,9 +317,10 @@ export const aplicarHerancaUnidadeEDeduplicacao = (
       (pacKey ? unidadePorPaciente.get(pacKey) : "") ||
       "";
     const pacienteResolvido =
-      et.paciente ||
-      (et.atendimento_id ? pacientePorAtendimento.get(et.atendimento_id) : "") ||
-      "";
+      escolherMelhorNomePaciente(
+        et.paciente,
+        et.atendimento_id ? pacientePorAtendimento.get(et.atendimento_id) || "" : ""
+      );
     const nascResolvida =
       et.data_nascimento ||
       (et.atendimento_id ? nascPorAtendimento.get(et.atendimento_id) : "") ||
@@ -326,7 +389,8 @@ const extrairFallbackDeterministicoPagina = (
     linhas.find(
       (l) =>
         /^[A-ZÀ-Ú][A-ZÀ-Ú\s'.-]{4,}$/.test(l) &&
-        !/BIOANALISE|UNIDADE|LABORATORIO|NASC|SORO|ROXO|AZUL|CINZA|AMARELO/i.test(l)
+        l.includes(" ") &&
+        !/BIOANALISE|UNIDADE|LABORATORIO|NASC|SORO|SANTOT|SANGUE TOTAL|URINA|PLASMA|FEZES|SWAB|ROXO|AZUL|CINZA|AMARELO|TBAMAR|TBACBO|FRHEM|BACTAL/i.test(l)
     ) || "";
 
   return {

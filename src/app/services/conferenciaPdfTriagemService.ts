@@ -208,6 +208,67 @@ export function dividirPaginasEmLotes(
 // 2. Normalização, Herança de Unidade e Deduplicação Cross-Lote
 // =============================================================================
 
+const TERMOS_INVALIDOS_PACIENTE = new Set([
+  'SANTOT',
+  'SANGUE TOTAL',
+  'SANGUETOTAL',
+  'SORO',
+  'URI',
+  'URINA',
+  'PLASMA',
+  'FEZES',
+  'SWAB',
+  'LCR',
+  'SALIVA',
+  'EDTA',
+  'CITRATO',
+  'FLUORETO',
+  'HEPARINA',
+  'ROXO',
+  'CINZA',
+  'AZUL',
+  'AMARELO',
+  'VERDE',
+  'BRANCO',
+  'BIOANALISE',
+  'APOIO',
+  'TBAMAR',
+  'TBACBO',
+  'FRHEM',
+  'BACTAL',
+  'DB',
+  'PARDINI',
+  'ALVARO',
+  'HEMOGRAMA',
+]);
+
+export const sanitizarNomePaciente = (nomeRaw?: string): string => {
+  const limpo = String(nomeRaw || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+  if (!limpo) return '';
+  const semAcento = limpo
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  if (TERMOS_INVALIDOS_PACIENTE.has(semAcento)) return '';
+  if (!semAcento.includes(' ') && (semAcento.length <= 7 || /\d/.test(semAcento))) {
+    return '';
+  }
+  return limpo;
+};
+
+const escolherMelhorNomePaciente = (atual: string | undefined, candidato: string): string => {
+  if (!candidato) return atual || '';
+  if (!atual) return candidato;
+  const palavrasAtual = atual.split(' ').filter(Boolean).length;
+  const palavrasCand = candidato.split(' ').filter(Boolean).length;
+  if (palavrasCand > palavrasAtual) return candidato;
+  if (palavrasCand === palavrasAtual && candidato.length > atual.length) return candidato;
+  return atual;
+};
+
 const normalizarPacienteChave = (nome?: string): string =>
   String(nome || '')
     .normalize('NFD')
@@ -250,10 +311,7 @@ export function consolidarEtiquetasExtraidas(
     if (!codigo) continue;
 
     const atendimentoId = normalizarAtendimentoId(item?.atendimento_id, codigo);
-    const paciente = String(item?.paciente || '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .toUpperCase();
+    const paciente = sanitizarNomePaciente(item?.paciente);
     const dataNasc = String(item?.data_nascimento || '').trim();
     const unidadeSigla = String(item?.unidade_sigla || '')
       .replace(/^uni\s*:\s*/i, '')
@@ -300,8 +358,12 @@ export function consolidarEtiquetasExtraidas(
     if (pacKey && et.unidade_sigla && !unidadePorPaciente.has(pacKey)) {
       unidadePorPaciente.set(pacKey, et.unidade_sigla);
     }
-    if (et.atendimento_id && et.paciente && !pacientePorAtendimento.has(et.atendimento_id)) {
-      pacientePorAtendimento.set(et.atendimento_id, et.paciente);
+    if (et.atendimento_id && et.paciente) {
+      const melhor = escolherMelhorNomePaciente(
+        pacientePorAtendimento.get(et.atendimento_id),
+        et.paciente
+      );
+      if (melhor) pacientePorAtendimento.set(et.atendimento_id, melhor);
     }
     if (et.atendimento_id && et.data_nascimento && !nascPorAtendimento.has(et.atendimento_id)) {
       nascPorAtendimento.set(et.atendimento_id, et.data_nascimento);
@@ -318,10 +380,10 @@ export function consolidarEtiquetasExtraidas(
       (et.atendimento_id ? unidadePorAtendimento.get(et.atendimento_id) : '') ||
       (pacKey ? unidadePorPaciente.get(pacKey) : '') ||
       '';
-    const pacienteResolvido =
-      et.paciente ||
-      (et.atendimento_id ? pacientePorAtendimento.get(et.atendimento_id) : '') ||
-      '';
+    const pacienteResolvido = escolherMelhorNomePaciente(
+      et.paciente,
+      et.atendimento_id ? pacientePorAtendimento.get(et.atendimento_id) || '' : ''
+    );
     const nascResolvida =
       et.data_nascimento ||
       (et.atendimento_id ? nascPorAtendimento.get(et.atendimento_id) : '') ||

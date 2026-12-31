@@ -268,4 +268,33 @@ describe('conferenciaPdfTriagemService', () => {
     expect(rel.unidades[0].etiquetas_pendentes[0].codigo_etiqueta).toBe('15820101');
     expect(rel.unidades[0].etiquetas_pendentes[0].quantidade_tubos).toBe(1);
   });
+
+  it('rejeita siglas de material como SANTOT no campo paciente e herda o nome completo pelo atendimento_id', () => {
+    const consolidadas = consolidarEtiquetasExtraidas([
+      {
+        codigo_etiqueta: '145427375903',
+        atendimento_id: '158199',
+        paciente: 'SANTOT',
+        data_nascimento: '01/07/1956',
+        unidade_sigla: '',
+        material: 'SANTOT',
+        exames: ['FRHEM', 'HEMA1'],
+        quantidade_tubos: 1,
+      },
+      {
+        codigo_etiqueta: '15819901',
+        atendimento_id: '158199',
+        paciente: 'JOSE CARLOS DA SILVA',
+        data_nascimento: '01/07/1956',
+        unidade_sigla: 'MTZ',
+        material: 'amarelo/soro',
+        exames: ['TSH'],
+        quantidade_tubos: 1,
+      },
+    ]);
+
+    const apoio = consolidadas.find((e) => e.codigo_etiqueta === '145427375903');
+    expect(apoio?.paciente).toBe('JOSE CARLOS DA SILVA');
+    expect(apoio?.unidade_sigla).toBe('MTZ');
+  });
 });
